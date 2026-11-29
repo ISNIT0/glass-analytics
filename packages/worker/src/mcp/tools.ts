@@ -109,6 +109,15 @@ const ALL_TOOLS: ToolDefinition[] = [
     run: (s, a) => s.trafficBreakdown(a),
   },
   {
+    name: 'report_readiness',
+    title: 'Check for data in a traffic report',
+    description:
+      'Explain an empty project report. Counts unfiltered pageviews in the selected dates and looks for events there and in the last 30 days. Returns recent event timestamps, expected ingestion delay, and a link to the relevant dashboard view.',
+    input: inputs.reportReadiness,
+    scope: 'read',
+    run: (s, a) => s.reportReadiness(a),
+  },
+  {
     name: 'list_product_questions',
     title: 'Discover product questions',
     description:
@@ -158,7 +167,7 @@ const ALL_TOOLS: ToolDefinition[] = [
     name: 'list_events',
     title: 'List tracked events',
     description:
-      'Every event name seen recently with counts, last-seen time and documentation status. Use before querying to get exact names. Clear the undocumented list with define_event before relying on custom events in funnels or trends.',
+      'Event names in the selected dates with counts, last-seen time and documentation status. Use before querying to get exact names. Clear the undocumented list with define_event before relying on custom events in funnels or trends.',
     input: inputs.listEvents,
     scope: 'read',
     run: (s, a) => s.listEvents(a),

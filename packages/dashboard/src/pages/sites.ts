@@ -17,7 +17,7 @@ import { icon } from '../components/icons.ts';
 import { empty, later, pageHeader, panel, table, tabs } from '../components/ui.ts';
 import { h } from '../dom.ts';
 import { ago, change, count } from '../format.ts';
-import { go, href, type Route, scope } from '../state.ts';
+import { go, href, prefs, type Route, scope } from '../state.ts';
 import { coveragePanel } from './coverage.ts';
 import { trafficPanels } from './traffic.ts';
 import { trafficBreakdownPanels } from './traffic-breakdown.ts';
@@ -100,8 +100,7 @@ function fleetPageviewShare(sites: Site[]) {
 }
 
 /** Site activity keeps the comparison with the preceding period alongside the path ranking. */
-function siteActivity(route: Route): HTMLElement {
-  const sc = scope();
+function siteActivity(route: Route, comparison: Promise<Sites>): HTMLElement {
   const sort: Sort = route.params.get('sort') === 'change' ? 'change' : 'traffic';
   const order = tabs(
     [
@@ -113,7 +112,7 @@ function siteActivity(route: Route): HTMLElement {
   );
   return later(
     async () => {
-      const r = await api.get<Sites>('/api/sites', { from: sc.from, to: sc.to });
+      const r = await comparison;
       if (r.sites.length === 0) return empty('No projects yet.');
       const counts = (t: Trend) => r.sites.filter((s) => s.trend === t).length;
       const chips = (['up', 'down', 'stopped', 'new'] as Trend[])
@@ -210,6 +209,46 @@ function trafficActions(project: string | null, path: string | null): HTMLElemen
   return actions;
 }
 
+function reportShortcut(sites: Site[], preferred: string | null) {
+  const site =
+    sites.find((s) => s.project === preferred && s.pageviews > 0) ?? sorted(sites, 'traffic')[0];
+  if (!site?.pageviews)
+    return panel(
+      'No pageviews in the selected dates',
+      'Check which projects sent events, or choose a different date range.',
+      {
+        actions: trafficLink('Check instrumentation', 'sites', {
+          project: null,
+          view: 'instrumentation',
+        }),
+      },
+    );
+  return panel(
+    'Open a report with data',
+    `${site.project} recorded ${count(site.pageviews)} pageviews in the selected dates.`,
+    { actions: trafficLink(`Open ${site.project} report`, 'reports', { project: site.project }) },
+  );
+}
+
+function fleetOverview(route: Route): Node[] {
+  const { from, to } = scope();
+  const comparison = api.get<Sites>('/api/sites', { from, to });
+  const preferred = prefs.project;
+  return [
+    pageHeader('All sites', 'Pageviews across every registered site.', [
+      trafficLink('Fleet dashboards', 'dashboards/fleet', { project: null }),
+      trafficLink('Product instrumentation', 'sites', { project: null, view: 'instrumentation' }),
+    ]),
+    later(
+      async () => reportShortcut((await comparison).sites, preferred),
+      'Finding a site with pageviews',
+    ),
+    trafficPanels(route),
+    trafficBreakdownPanels(null),
+    siteActivity(route, comparison),
+  ];
+}
+
 export function sitesPage(route: Route): Node[] {
   const project = route.params.get('project');
   const path = route.params.get('path');
@@ -230,17 +269,7 @@ export function sitesPage(route: Route): Node[] {
       coveragePanel(project),
     ];
   }
-  if (!project && !path) {
-    return [
-      pageHeader('All sites', 'Pageviews across every registered site.', [
-        trafficLink('Fleet dashboards', 'dashboards/fleet', { project: null }),
-        trafficLink('Product instrumentation', 'sites', { project: null, view: 'instrumentation' }),
-      ]),
-      trafficPanels(route),
-      trafficBreakdownPanels(null),
-      siteActivity(route),
-    ];
-  }
+  if (!project && !path) return fleetOverview(route);
   const description = path
     ? `Pageviews for this path · ${project ?? 'All sites'}`
     : 'Pageviews, sessions and top paths for this site.';

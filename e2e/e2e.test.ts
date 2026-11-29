@@ -711,6 +711,63 @@ describe('Dataflare end to end', { timeout: 120_000 }, () => {
     await page.close();
   });
 
+  it('opens a populated project from the fleet and helps recover an empty report', async () => {
+    const project = 'report-readiness';
+    await api('POST', '/api/projects', { id: project });
+    await api('POST', '/api/projects', { id: 'event-only' });
+    await api('POST', '/api/projects', { id: 'empty-report' });
+    const pageview = Date.now() - 4 * 86400000;
+    const eventAt = Date.now() - 45 * 86400000;
+    await api('POST', '/api/import', {
+      project,
+      events: [wire('$pageview', { url: 'https://example.test/first', ts: pageview })],
+    });
+    await api('POST', '/api/import', {
+      project: 'event-only',
+      events: [wire('export_completed', { ts: eventAt })],
+    });
+
+    const page = await context.newPage();
+    await page.addInitScript((preferred) => {
+      localStorage.setItem('glass:key', 'dev-admin-key');
+      localStorage.setItem('glass:project', preferred);
+    }, project);
+    const getParams = () => new URLSearchParams(new URL(page.url()).hash.split('?')[1]);
+    let checks = 0;
+    page.on('request', (request) => {
+      if (new URL(request.url()).pathname.endsWith('/api/report-readiness')) checks++;
+    });
+
+    const base = server.glassUrl + '/app#/';
+    await page.goto(base + 'sites?from=-7d');
+    await page.getByRole('link', { name: `Open ${project} report`, exact: true }).click();
+    await page.locator('.kpis').waitFor();
+    assert.equal(getParams().get('from'), '-7d');
+    assert.equal(getParams().get('project'), project);
+    assert.equal(checks, 0);
+
+    await page.goto(base + `reports?project=${project}&from=-7d&f=path%3A%2Fmissing`);
+    await page.getByText(/Pageviews exist for these dates/).waitFor();
+    await page.getByRole('link', { name: 'Clear report filters' }).click();
+    await page.locator('.kpis').waitFor();
+    assert.equal(getParams().has('f'), false);
+    assert.equal(getParams().get('from'), '-7d');
+
+    await page.goto(base + `sites?project=${project}&from=-2d&to=-1d`);
+    await page.getByRole('link', { name: 'Open dates with pageviews' }).click();
+    await page.locator('.kpis').waitFor();
+    assert.equal(getParams().get('to'), new Date(pageview + 1).toISOString());
+
+    await page.goto(base + 'reports?project=event-only&from=-46d&to=-44d');
+    await page.getByRole('link', { name: 'View received events' }).click();
+    await page.getByRole('link', { name: 'export_completed', exact: true }).waitFor();
+    assert.equal(getParams().get('project'), 'event-only');
+    assert.equal(getParams().get('to'), new Date(eventAt + 1).toISOString());
+    await page.goto(base + 'reports?project=empty-report&from=-7d');
+    await page.getByRole('link', { name: 'Show the install snippet' }).waitFor();
+    await page.close();
+  });
+
   it('opens fleet and project defaults, and shows selectable charts at narrow widths', async () => {
     const project = 'dashboard-starters';
     await api('POST', '/api/projects', { id: project });

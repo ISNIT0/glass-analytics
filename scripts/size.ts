@@ -26,7 +26,8 @@ const BUDGETS: Record<string, number> = {
   // starters: about 4 KB, and the rest of the headroom is for user paths next.
   // 225: dashboards (grid, tiles, templates), the report and alert dialogs, notification channels.
   // First-party report and Paths instrumentation adds about 0.9 KB when bundled.
-  'packages/dashboard/dist/app.js': 226,
+  // The fleet shortcut and empty-report guidance add about 0.5 KB.
+  'packages/dashboard/dist/app.js': 227,
   // 19: the code field, fold and chip styles shared by the new editors.
   // The weekday and hour heatmap adds its scroll and count styles.
   'packages/dashboard/dist/app.css': 19.25,
@@ -38,7 +39,8 @@ const BUDGETS: Record<string, number> = {
   // App-specific product question definitions, input checks and generated MCP skills (about 3.7 KB).
   // Includes the optional self-instrumented dashboard and its same-origin SDK bootstrap.
   // Adds Acquisition and Engagement templates and the embedded fleet dashboard views.
-  'packages/worker/dist/worker.js': 680,
+  // Report readiness, date-scoped events and the embedded dashboard add about 1.8 KB.
+  'packages/worker/dist/worker.js': 682,
   'packages/cli/dist/glass.js': 42, // import, sourcemaps and stripe commands
 };
 

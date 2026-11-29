@@ -163,11 +163,13 @@ export async function apiRouter(
           'Pageviews and ranked paths across all sites. Pass project for one site or path for its contributors.',
         'GET /api/traffic/breakdown?from=-30d':
           'Pageviews by hour, device and visitor type, plus observed session duration across all sites or one project.',
+        'GET /api/report-readiness?project=&from=-30d':
+          'Explain empty traffic using unfiltered pageviews and the latest observed events.',
         'POST /api/query': `Run an insight: { "kind": ${Object.keys(INSIGHTS)
           .map((k) => `"${k}"`)
           .join(' | ')}, ...spec }`,
         'POST /api/sql': 'Read-only SQL: { "query": "SELECT ..." }',
-        'GET /api/events': 'Tracked events',
+        'GET /api/events?project=&from=-30d': 'Tracked events in a date range',
         'GET /api/events/:name': 'Properties of an event',
         'PUT /api/events/:name': 'Document an event (admin)',
         'GET /api/properties/values?property=&event=&query=':
@@ -563,6 +565,9 @@ export async function apiRouter(
   r.get('/api/traffic', async ({ url }) => json(await service.traffic(params(url))));
   r.get('/api/traffic/breakdown', async ({ url }) =>
     json(await service.trafficBreakdown(params(url))),
+  );
+  r.get('/api/report-readiness', async ({ url }) =>
+    json(await service.reportReadiness(params(url))),
   );
   r.get('/api/instrumentation', async ({ url }) =>
     json(await service.instrumentationCoverage(params(url))),

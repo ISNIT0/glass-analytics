@@ -24,6 +24,7 @@ import {
   keyEventTiles,
   marketingPanels,
 } from '../components/report-panels.ts';
+import { reportReadinessPanel } from '../components/report-readiness.ts';
 import { copyButton, empty, later, pageHeader, panel, tabs } from '../components/ui.ts';
 import { type Child, h, mount } from '../dom.ts';
 import { apiFilters, filterChips } from '../filters.ts';
@@ -728,6 +729,14 @@ function parseTab(rest: string[]): ReportTab {
   return raw === 'marketing' || raw === 'health' || raw === 'web' ? raw : 'web';
 }
 
+const REPORT_CONTENT = { web: webReport, marketing: marketingReport, health: healthReport };
+
+function reportContent(tab: ReportTab, r: Result, filtered: boolean) {
+  if (r.totals.pageviews) return REPORT_CONTENT[tab](r);
+  const readiness = reportReadinessPanel(r.project, r.range, filtered);
+  return r.previous?.pageviews ? [readiness, ...REPORT_CONTENT[tab](r)] : readiness;
+}
+
 export function webPage(route: Route): Node[] {
   if (route.rest[0] === 'segment') return segmentPage(route);
   const tab = parseTab(route.rest);
@@ -760,30 +769,14 @@ export function webPage(route: Route): Node[] {
     prompts ?? h('span', {}),
     later(
       async () => {
+        const filters = apiFilters();
         const r = await api.post<Result>('/api/query', {
           kind: 'web',
           ...sc,
-          filters: apiFilters(),
+          filters,
         });
         reportViewed('overview', r.totals.pageviews > 0);
-        if (r.totals.pageviews === 0 && !r.previous?.pageviews) {
-          return empty(
-            'Add the script tag to your site, then visit a page. Numbers appear within seconds.',
-            h(
-              'a',
-              { class: 'button primary', href: '#/settings' },
-              icon('code', 14),
-              'Show the install snippet',
-            ),
-            {
-              icon: 'reports',
-              title: 'No pageviews yet',
-            },
-          );
-        }
-        if (tab === 'marketing') return marketingReport(r);
-        if (tab === 'health') return healthReport(r);
-        return webReport(r);
+        return reportContent(tab, r, filters.length > 0);
       },
       'Loading reports',
       'report',
