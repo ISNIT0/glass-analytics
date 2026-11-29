@@ -21,6 +21,15 @@ export function paneLayout(
 }
 
 export type CompactPage = 'auto' | 'sites' | 'report';
+export type ReportTab = 'overview' | 'paths';
+
+export function reportRoute(report: string | string[] | undefined): {
+  page: CompactPage;
+  view: ReportTab;
+} {
+  if (report === 'overview' || report === 'paths') return { page: 'report', view: report };
+  return { page: report === 'sites' ? 'sites' : 'auto', view: 'overview' };
+}
 
 export function visiblePanes(expanded: boolean, count: number, page: CompactPage) {
   if (!count) return 'sites';

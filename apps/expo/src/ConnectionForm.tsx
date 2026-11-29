@@ -5,7 +5,7 @@ import { type Connection, connectionFrom, pastedConnection, verifyConnection } f
 import { saveConnection } from './session.ts';
 import { themedStyles, useTheme } from './styles.ts';
 import { Action } from './ui.tsx';
-import { mobileUsage } from './usage.ts';
+import { mobileRelease, mobileUsage } from './usage.ts';
 
 export function ConnectionForm({
   current,
@@ -142,6 +142,11 @@ export function ConnectionForm({
             <Action disabled={busy} onPress={() => void submit(true)}>
               Disconnect
             </Action>
+          ) : null}
+          {mobileRelease.version && mobileRelease.build ? (
+            <Text style={ui.caption}>
+              Dataflare {mobileRelease.version} · Build {mobileRelease.build}
+            </Text>
           ) : null}
         </ScrollView>
       </KeyboardAvoidingView>

@@ -1,10 +1,11 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { DivisionObserver } from './DivisionObserver.tsx';
 import { type Connection, fetchSites, type Period } from './data.ts';
 import { demoSites } from './demo.ts';
-import { type CompactPage, paneLayout, type Region, visiblePanes } from './layout.ts';
+import { paneLayout, type Region, reportRoute, visiblePanes } from './layout.ts';
 import { ReportPane } from './ReportPane.tsx';
 import { SitesPane } from './SitesPane.tsx';
 import { themedStyles, useTheme } from './styles.ts';
@@ -23,8 +24,8 @@ export function Workspace({
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [division, setDivision] = useState<Region | null>(null);
   const [days, setDays] = useState<Period>(7);
-  const [selected, setSelected] = useState<string | null>(null);
-  const [page, setPage] = useState<CompactPage>('auto');
+  const { project: selected, report } = useLocalSearchParams();
+  const { page, view } = reportRoute(report);
   const sites = useQuery({
     queryKey: ['sites', days],
     placeholderData: keepPreviousData,
@@ -40,10 +41,10 @@ export function Workspace({
     if (panes === 'sites') mobileUsage.visit('sites', mode);
   }, [mode, panes]);
   const brand = <Brand live={connection !== null} configure={configure} />;
-  const select = useCallback((id: string) => {
-    setSelected(id);
-    setPage('report');
-  }, []);
+  const select = useCallback(
+    (id: string) => router.setParams({ project: id, report: id === project ? view : 'overview' }),
+    [project, view],
+  );
   const refresh = () => {
     void sites.refetch();
   };
@@ -89,9 +90,11 @@ export function Workspace({
             key={project}
             project={project}
             connection={connection}
+            view={view}
+            onView={(report) => router.setParams({ project, report })}
             days={days}
             onPeriod={setDays}
-            back={layout ? undefined : () => setPage('sites')}
+            back={layout ? undefined : () => router.setParams({ project, report: 'sites' })}
             refreshSites={refresh}
           />
         </View>

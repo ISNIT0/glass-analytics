@@ -3,15 +3,20 @@ import { useEffect, useState } from 'react';
 import { RefreshControl, ScrollView, Text, View } from 'react-native';
 import { type Connection, fetchPaths, fetchReport, type Period } from './data.ts';
 import { demoPaths, demoReport } from './demo.ts';
+import type { ReportTab } from './layout.ts';
 import { PathFlow } from './PathFlow.tsx';
 import { ReportView } from './ReportView.tsx';
 import { useTheme } from './styles.ts';
 import { Action, Loading, Notice, PeriodPicker, Segments } from './ui.tsx';
 import { mobileUsage } from './usage.ts';
 
+const tabLabels = { overview: 'Overview', paths: 'Paths (Sankey)' };
+
 export function ReportPane({
   project,
   connection,
+  view,
+  onView,
   days,
   onPeriod,
   back,
@@ -19,19 +24,20 @@ export function ReportPane({
 }: {
   project: string;
   connection: Connection | null;
+  view: ReportTab;
+  onView: (view: ReportTab) => void;
   days: Period;
   onPeriod: (days: Period) => void;
   back?: () => void;
   refreshSites: () => void;
 }) {
   const { color, ui } = useTheme();
-  const [view, setView] = useState<'Overview' | 'Paths'>('Overview');
   const [steps, setSteps] = useState<'Pages' | 'Pages + events'>('Pages');
-  const events = view === 'Paths' && steps === 'Pages + events';
+  const events = view === 'paths' && steps === 'Pages + events';
   const report = useQuery({
     queryKey: ['report', project, days, view, events],
     queryFn: ({ signal }) => {
-      if (view === 'Paths')
+      if (view === 'paths')
         return connection
           ? fetchPaths(connection, project, days, events, signal)
           : demoPaths(days, events);
@@ -39,16 +45,15 @@ export function ReportPane({
     },
   });
   const mode = connection ? 'live' : 'demo';
-  const screen = view === 'Paths' ? 'paths' : 'overview';
   useEffect(() => {
-    mobileUsage.visit(screen, mode, project);
+    mobileUsage.visit(view, mode, project);
     // React Query exposes data only for the visible query. Cached data is a real view too.
     if (report.data)
       mobileUsage.reportResult()(
-        screen,
+        view,
         report.data.kind === 'web' ? report.data.totals.pageviews > 0 : report.data.total > 0,
       );
-  }, [screen, mode, project, report.data]);
+  }, [view, mode, project, report.data]);
   const refresh = () => {
     refreshSites();
     void report.refetch();
@@ -74,10 +79,15 @@ export function ReportPane({
         {project}
       </Text>
       <View style={ui.row}>
-        <Segments options={['Overview', 'Paths'] as const} value={view} onChange={setView} />
+        <Segments
+          options={['overview', 'paths'] as const}
+          value={view}
+          onChange={onView}
+          label={(tab) => tabLabels[tab]}
+        />
         <PeriodPicker value={days} onChange={onPeriod} />
       </View>
-      {view === 'Paths' ? (
+      {view === 'paths' ? (
         <Segments
           options={['Pages', 'Pages + events'] as const}
           value={steps}
@@ -85,11 +95,11 @@ export function ReportPane({
         />
       ) : null}
       {report.isPending ? (
-        <Loading label={view === 'Paths' ? 'Loading paths…' : 'Loading report…'} />
+        <Loading label={view === 'paths' ? 'Loading paths…' : 'Loading report…'} />
       ) : null}
       {report.isError ? (
         <Notice
-          title={view === 'Paths' ? 'Couldn’t load paths' : 'Couldn’t load the report'}
+          title={view === 'paths' ? 'Couldn’t load paths' : 'Couldn’t load the report'}
           retry={refresh}
         >
           {report.error.message}
