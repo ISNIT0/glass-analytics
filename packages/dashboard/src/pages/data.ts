@@ -22,7 +22,7 @@ import {
 } from '../components/ui.ts';
 import { type Child, h, mount } from '../dom.ts';
 import { ago, count, percent } from '../format.ts';
-import { go, href, type Route, scope } from '../state.ts';
+import { config, go, href, type Route, scope } from '../state.ts';
 
 interface EventRow {
   event: string;
@@ -213,7 +213,6 @@ export function eventsPage(route: Route): Node[] {
   if (route.rest[0]) return eventDetail(route.rest[0]);
   const sc = scope();
   const project = sc.project;
-  const days = rangeDays(sc.from, sc.to);
   const show =
     route.params.get('show') === 'custom'
       ? 'custom'
@@ -307,10 +306,10 @@ export function eventsPage(route: Route): Node[] {
     ),
     later(
       async () => {
-        const r = await api.get<{ events: EventRow[]; undocumented: string[] }>('/api/events', {
-          project,
-          days,
-        });
+        const r = await api.get<{ events: EventRow[]; undocumented: string[] }>(
+          '/api/events',
+          config.demo ? { project, days: rangeDays(sc.from, sc.to) } : sc,
+        );
         if (r.events.length === 0)
           return empty(
             'Install the snippet or call glass.capture() and events appear here.',

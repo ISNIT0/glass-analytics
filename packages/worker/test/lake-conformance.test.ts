@@ -252,6 +252,8 @@ const READS: [string, string, unknown?][] = [
   ['GET', '/api/traffic/breakdown?from=-7d&project=acme'],
   ['GET', '/api/traffic?from=-7d&path=%2F'],
   ['GET', '/api/traffic?from=-7d&project=acme&path=%2F'],
+  ['GET', '/api/report-readiness?project=acme&from=-7d'],
+  ['GET', '/api/report-readiness?project=acme&from=-45d&to=-40d'],
   ['POST', '/api/query', { kind: 'web', from: '-7d' }],
   [
     'POST',
@@ -600,7 +602,8 @@ const READS: [string, string, unknown?][] = [
   ['GET', '/api/paths/suggest-rules'],
   ['GET', '/api/cohorts'],
   ['GET', '/api/cohorts/engaged/members'],
-  ['GET', '/api/events?from=-30d'],
+  ['GET', '/api/events?days=30'],
+  ['GET', '/api/events?from=-7d&to=-3d'],
   ['GET', '/api/events/signup_completed?from=-30d'],
   ['GET', '/api/properties/values?property=plan&event=signup_completed'],
   ['GET', '/api/persons/user-3'],

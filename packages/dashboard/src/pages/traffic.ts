@@ -3,6 +3,7 @@ import { api } from '../api.ts';
 import { dashboardUsage } from '../app-usage.ts';
 import { lineChart } from '../components/charts.ts';
 import { icon } from '../components/icons.ts';
+import { reportReadinessPanel } from '../components/report-readiness.ts';
 import { empty, later, panel, table } from '../components/ui.ts';
 import { h } from '../dom.ts';
 import { count, percent } from '../format.ts';
@@ -107,7 +108,7 @@ export function trafficPanels(route: Route) {
         limit: PAGE_SIZE,
       });
       if (project && !path) reportViewed('overview', result.pageviews > 0);
-      return h(
+      const charts = h(
         'div',
         { class: 'traffic-grid' },
         panel(
@@ -125,6 +126,9 @@ export function trafficPanels(route: Route) {
         ),
         ranking(result, project, path, offset),
       );
+      return project && !path && !result.pageviews
+        ? [reportReadinessPanel(project, result.range), charts]
+        : charts;
     },
     'Loading pageviews',
     'table',

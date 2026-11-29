@@ -8,6 +8,8 @@ The same date range controls the traffic charts on **All sites** and on each sit
 
 Open **Fleet dashboards** for the overview, traffic patterns and instrumentation coverage across this installation. The fleet overview shows each site's share of pageviews. Select a site in the donut legend to open its traffic report. The weekday and hour heatmap uses the same date range and time zone as the hourly chart. Select **Show counts** to read the exact values.
 
+On **All sites**, **Open a report with data** takes you straight to a site with pageviews in the selected dates. An empty project report shows the latest event and pageview from those dates or the last 30 days. It can suggest dates with pageviews, link to received events or setup, or clear filters if the selected dates have unfiltered traffic. Agents can inspect the same evidence with `report_readiness`.
+
 Each project starts with three editable dashboards. **Website overview** covers visitors, pageviews and journeys. **Acquisition** shows referrers, countries and tagged campaigns. **Engagement** shows sessions, devices, popular pages and journeys. Existing projects get the defaults the first time their Dashboards list opens after an upgrade. Renamed and deleted defaults stay as the owner left them.
 
 A dashboard puts saved analyses side by side, with one date range and one set of filters for all of them, and can be sent to Slack, Discord, Teams, a webhook or email on a schedule.

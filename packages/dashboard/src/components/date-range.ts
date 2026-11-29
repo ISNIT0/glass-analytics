@@ -73,7 +73,7 @@ export function previousRange(
   }
 }
 
-/** Number of whole days in the range (at least 1), for APIs that take `days`. */
+/** Whole days for demo API recordings keyed by a look-back window. */
 export function rangeDays(from: string, to?: string | null): number {
   try {
     const r = resolveRange(from, to ?? undefined);

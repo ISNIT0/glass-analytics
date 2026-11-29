@@ -64,6 +64,7 @@ import {
   SOURCE_DIMENSIONS,
   type SourceDimension,
 } from '@dataflare/core/insights/report';
+import { runReportReadiness } from '@dataflare/core/insights/report-readiness';
 import { runRevenue } from '@dataflare/core/insights/revenue';
 import { experimentOptions, metricSchema } from '@dataflare/core/insights/schemas';
 import { runSites } from '@dataflare/core/insights/sites';
@@ -540,6 +541,7 @@ export const inputs = {
   productQuestionScope,
   productQuestion: productQuestionInput,
   trafficBreakdown: trafficScope,
+  reportReadiness: z.object({ project, from: reportRange.from, to: reportRange.to }),
   traffic: trafficScope.extend({
     path: z
       .string()
@@ -581,13 +583,15 @@ export const inputs = {
   }),
   listEvents: z.object({
     project,
+    from: reportRange.from,
+    to: reportRange.to,
     days: z
       .number()
       .int()
       .min(1)
       .max(365)
       .optional()
-      .describe('Look-back window in days. Default 30.'),
+      .describe('Look-back window when no start is given. Default 30 days.'),
   }),
   describeEvent: z.object({
     project,
@@ -2148,6 +2152,27 @@ GROUP BY event ORDER BY cur DESC, event ASC LIMIT 50`;
     };
   }
 
+  async reportReadiness(input: unknown) {
+    const spec = inputs.reportReadiness.parse(input);
+    const ctx = await this.context(spec.project);
+    const result = await runReportReadiness(spec, ctx);
+    const page = {
+      pageviews_in_range: 'reports',
+      pageviews_outside_range: 'reports',
+      events_without_pageviews: 'events',
+      no_events: 'settings',
+    }[result.status];
+    return {
+      ...result,
+      project: ctx.project,
+      freshnessSeconds: this.store.freshnessSeconds,
+      dashboard: this.link(page, {
+        project: ctx.project,
+        ...(result.suggestedRange ?? result.range),
+      }),
+    };
+  }
+
   async traffic(input: unknown) {
     const spec = inputs.traffic.parse(input);
     const { projects, ctx } = await this.trafficScope(spec.project);
@@ -2400,10 +2425,13 @@ FROM ${d.table('events')} WHERE ts_ms >= ${since} GROUP BY project`),
   async listEvents(input: unknown) {
     const spec = inputs.listEvents.parse(input);
     const ctx = await this.context(spec.project);
-    const since = Date.now() - (spec.days ?? 30) * DAY_MS;
+    const days = spec.days ?? 30;
+    const range = resolveRange(spec.from ?? `-${days}d`, spec.to);
+    const dates = spec.from !== undefined || spec.to !== undefined ? questionDates(range) : null;
     const d = this.store.dialect;
+    const end = dates ? ` AND ts_ms < ${d.num(Math.ceil(range.to))}` : '';
     const sql = `SELECT event, COUNT(*) AS n, MAX(ts_ms) AS last_seen FROM ${d.table('events')}
-WHERE project = ${d.str(ctx.project)} AND ts_ms >= ${since}
+WHERE project = ${d.str(ctx.project)} AND ts_ms >= ${d.num(Math.ceil(range.from))}${end}
 GROUP BY event ORDER BY n DESC, event ASC LIMIT 500`;
     const [rows, defs] = await Promise.all([
       this.store.query(sql),
@@ -2424,16 +2452,17 @@ GROUP BY event ORDER BY n DESC, event ASC LIMIT 500`;
     }));
     const undocumented = events.filter((e) => !e.system && !e.description).map((e) => e.event);
     const keyCount = events.filter((e) => e.role).length;
+    const period = dates ? 'in the selected dates' : `in the last ${days} days`;
     return {
       project: ctx.project,
-      days: spec.days ?? 30,
+      ...(dates ? { range: dates } : { days }),
       events,
       undocumented,
-      summary: `${events.length} distinct events in the last ${spec.days ?? 30} days${undocumented.length ? `; ${undocumented.length} custom events have no description (use define_event)` : ''}${keyCount ? '' : '; no key events are marked yet (use mark_event to mark conversions such as signups)'}.`,
+      summary: `${events.length} distinct events ${period}${undocumented.length ? `; ${undocumented.length} custom events have no description (use define_event)` : ''}${keyCount ? '' : '; no key events are marked yet (use mark_event to mark conversions such as signups)'}.`,
       namingGuide: EVENT_NAMING_GUIDE,
       documentationGuide: EVENT_DOCUMENTATION_GUIDE,
       sql: [sql],
-      dashboard: this.link('events', { project: ctx.project }),
+      dashboard: this.link('events', { project: ctx.project, ...dates }),
     };
   }
 

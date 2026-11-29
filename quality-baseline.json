@@ -5,12 +5,12 @@
     "lines": {
       "total": 58.5,
       "cli": 83.52,
-      "core": 98.12,
+      "core": 98.13,
       "dashboard": 0,
       "native": 99.14,
       "node": 95.85,
       "web": 3.73,
-      "worker": 96.26
+      "worker": 96.27
     }
   },
   "complexity": {
