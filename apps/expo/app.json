@@ -3,14 +3,14 @@
     "name": "Dataflare",
     "slug": "dataflare-mobile",
     "scheme": "dataflare-mobile",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "platforms": ["ios"],
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "ios": {
       "bundleIdentifier": "com.gmacko.dataflaremobile",
-      "buildNumber": "5",
+      "buildNumber": "6",
       "supportsTablet": true,
       "requireFullScreen": false
     },

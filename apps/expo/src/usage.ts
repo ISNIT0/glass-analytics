@@ -8,6 +8,10 @@ const setting = process.env.EXPO_PUBLIC_DATAFLARE_ANALYTICS;
 const observeBuild =
   process.env.EXPO_PUBLIC_DATAFLARE_WORKER_URL?.replace(/\/+$/, '') === 'https://observe.gmac.io';
 const app = Constants.expoConfig;
+export const mobileRelease = {
+  version: app?.version,
+  build: Constants.platform?.ios?.buildNumber ?? app?.ios?.buildNumber,
+};
 const ios = Platform.OS === 'ios';
 const client = createDataflare({
   project: 'dataflare',
@@ -18,10 +22,7 @@ const client = createDataflare({
     osVersion: Platform.Version,
     device: Platform.OS === 'ios' && Platform.isPad ? 'tablet' : 'mobile',
   },
-  app: {
-    version: app?.version,
-    build: Constants.platform?.ios?.buildNumber ?? app?.ios?.buildNumber,
-  },
+  app: mobileRelease,
   // SecureStore accepts dots, letters, numbers, dashes and underscores in its keys.
   storage: {
     getItem: (key) => SecureStore.getItemAsync(key.replaceAll(':', '.')),

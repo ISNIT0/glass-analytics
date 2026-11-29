@@ -12,11 +12,25 @@ import {
   pathsSchema,
   verifyConnection,
 } from '../apps/expo/src/data.ts';
-import { paneLayout, visiblePanes } from '../apps/expo/src/layout.ts';
+import { paneLayout, reportRoute, visiblePanes } from '../apps/expo/src/layout.ts';
 import { dashboardPalette } from '../apps/expo/src/palette.ts';
 import { sankeyLayout, touchHeight } from '../apps/expo/src/sankey.ts';
 import { TEST_ASSETS, wire } from '../packages/worker/test/harness.ts';
 import { startDevServer } from '../packages/worker/test/server.ts';
+
+test('a Sankey link opens the report on either Duo display, including with several sites', () => {
+  const link = new URL('dataflare-mobile:///?report=paths');
+  const { page, view } = reportRoute(link.searchParams.get('report') ?? undefined);
+  assert.equal(view, 'paths');
+  assert.equal(visiblePanes(false, 3, page), 'report');
+  assert.equal(visiblePanes(true, 3, page), 'both');
+  assert.equal(visiblePanes(false, 0, page), 'sites');
+  assert.deepEqual(reportRoute('overview'), { page: 'report', view: 'overview' });
+  assert.deepEqual(reportRoute('sites'), { page: 'sites', view: 'overview' });
+  for (const value of [undefined, 'other', ['paths', 'overview']]) {
+    assert.deepEqual(reportRoute(value), { page: 'auto', view: 'overview' });
+  }
+});
 
 test('the native light and dark colors match the dashboard tokens', () => {
   const css = readFileSync(
