@@ -67,7 +67,7 @@ import {
 import { runReportReadiness } from '@dataflare/core/insights/report-readiness';
 import { runRevenue } from '@dataflare/core/insights/revenue';
 import { experimentOptions, metricSchema } from '@dataflare/core/insights/schemas';
-import { runSites } from '@dataflare/core/insights/sites';
+import { MAX_SITE_HOSTS, runSites } from '@dataflare/core/insights/sites';
 import { runTraffic } from '@dataflare/core/insights/traffic';
 import { runTrafficBreakdown } from '@dataflare/core/insights/traffic-breakdown';
 import type { QueryContext, ResultBase } from '@dataflare/core/insights/types';
@@ -2015,15 +2015,19 @@ GROUP BY event ORDER BY cur DESC, event ASC LIMIT 50`;
   async sites(input: unknown) {
     const spec = inputs.sites.parse(input);
     await this.auditAll();
-    const projects = (await listProjects(this.env.DB)).map((p) => p.id);
-    const result = await runSites({ from: spec.from ?? '-30d', to: spec.to }, projects, {
-      dialect: this.store.dialect,
-      execute: (sql) => this.store.query(sql),
-    });
+    const all = await listProjects(this.env.DB);
+    const origins = new Map(all.map((p) => [p.id, p.allowedOrigins]));
+    const result = await runSites(
+      { from: spec.from ?? '-30d', to: spec.to },
+      all.map((p) => p.id),
+      { dialect: this.store.dialect, execute: (sql) => this.store.query(sql) },
+    );
     return {
       ...result,
       sites: result.sites.map((site) => ({
         ...site,
+        // A site with no pageviews yet still shows the domains it accepts events from.
+        hosts: site.hosts.length ? site.hosts : originHosts(origins.get(site.project) ?? []),
         dashboard: this.link('reports', { project: site.project, from: spec.from, to: spec.to }),
       })),
       dashboard: this.link('sites', { from: spec.from, to: spec.to }),
@@ -5727,4 +5731,16 @@ function slugKey(name: string): string {
       .replace(/^-+|-+$/g, '')
       .slice(0, 64) || 'cohort'
   );
+}
+
+/** Hostnames of a project's allowed origins, for a site without pageviews to name its domains. */
+export function originHosts(origins: string[]): string[] {
+  const hosts = origins.map((origin) => {
+    try {
+      return new URL(origin).hostname;
+    } catch {
+      return origin;
+    }
+  });
+  return [...new Set(hosts)].filter(Boolean).slice(0, MAX_SITE_HOSTS);
 }

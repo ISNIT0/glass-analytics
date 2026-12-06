@@ -29,6 +29,7 @@ const SiteItem = memo(function SiteItem({
 }) {
   const { scheme, ui } = useTheme();
   const s = sheets[scheme];
+  const domains = item.hosts?.length ? item.hosts.join(' · ') : null;
   return (
     <Pressable
       accessibilityRole="button"
@@ -44,6 +45,15 @@ const SiteItem = memo(function SiteItem({
     >
       <View style={s.site}>
         <Text style={[s.name, selected && s.selectedName]}>{item.project}</Text>
+        {domains ? (
+          <Text
+            numberOfLines={1}
+            ellipsizeMode="middle"
+            style={[s.domains, selected && s.selectedName]}
+          >
+            {domains}
+          </Text>
+        ) : null}
         <Text style={[ui.caption, ui.numeric]}>
           {formatNumber.format(item.visitors)} visitors · {formatNumber.format(item.pageviews)}{' '}
           views
@@ -127,6 +137,7 @@ const sheets = themedStyles((color) =>
     active: { backgroundColor: color.pane },
     site: { flex: 1, gap: 4 },
     name: { color: color.ink, fontSize: 16, fontWeight: '600' },
+    domains: { color: color.muted, fontSize: 13, marginTop: -2 },
     selectedName: { color: color.paneInk },
     arrow: { fontSize: 22, color: color.muted },
   }),

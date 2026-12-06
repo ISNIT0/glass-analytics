@@ -55,12 +55,34 @@ describe('all sites', () => {
       '2026-10-19',
     );
     assert.equal(r.sites.find((s) => s.project === 'empty')!.lastPageview, null);
-    assert.equal(ctx.queries.length, 2);
+    assert.deepEqual(r.sites.find((s) => s.project === 'empty')!.hosts, []);
+    assert.equal(ctx.queries.length, 3);
     assert.match(
       r.summary,
       /^32 visitors across 4 sites\. Gaining: grows \+100\.0%\. Losing: shrinks -60\.0%\./,
     );
     assert.match(r.summary, /check the tag\): stopped\./);
+  });
+
+  it("lists each site's hosts, most pageviews first, from both periods", async () => {
+    const db = createDb();
+    const at = (host: string, n: number, daysAgo: number) =>
+      visitors('shop', n, daysAgo, host).map((e) => ({ ...e, host }));
+    insert(db, [
+      ...at('shop.example', 5, 1),
+      ...at('www.shop.example', 2, 2),
+      ...at('old.shop.example', 1, 10),
+      ...at('preview.shop.example', 1, 3),
+      ...at('', 9, 1),
+      { project: 'shop', event: 'signup', distinct_id: 'x', daysAgo: 1, host: 'api.example' },
+      ...at('elsewhere.example', 3, 1).map((e) => ({ ...e, project: 'other' })),
+    ]);
+    const r = await runSites({ from: '-7d' }, ['shop', 'other'], context(db));
+    const hosts = Object.fromEntries(r.sites.map((s) => [s.project, s.hosts]));
+    assert.deepEqual(hosts, {
+      shop: ['shop.example', 'www.shop.example', 'old.shop.example'],
+      other: ['elsewhere.example'],
+    });
   });
 
   it('returns no rows and runs no query without projects', async () => {
