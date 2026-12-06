@@ -25,6 +25,7 @@ import { CORS_HEADERS, errorResponse, HttpError, json } from './http.ts';
 import { handleIngest } from './ingest.ts';
 import { llmsTxt } from './llms.ts';
 import { handleMcp } from './mcp/server.ts';
+import { handleOtlpTraces } from './observability/otlp.ts';
 import { PROJECT_ID } from './projects.ts';
 import { handleReplayChunk } from './replays.ts';
 import { reportImage, unsubscribe } from './reports.ts';
@@ -185,6 +186,11 @@ const ROUTES: Record<string, Route> = {
     new Response(llmsTxt(c.base, c.store.kind), {
       headers: { 'Content-Type': 'text/plain; charset=utf-8' },
     }),
+  '/otlp/v1/traces': post(async (c) => {
+    await requireScope(c.request, c.env, 'server');
+    await handleOtlpTraces(c.request, c.env);
+    return withCors(json({ partialSuccess: {} }));
+  }),
   '/mcp': async (c) => {
     const scope = await requireScope(c.request, c.env, 'read');
     const actorName = c.request.headers.get('X-Glass-Actor')?.slice(0, 60);

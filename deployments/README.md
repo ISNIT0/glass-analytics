@@ -27,6 +27,9 @@ Worker secrets (`GLASS_ADMIN_KEY`, `GLASS_READ_KEY`, `GLASS_SALT_SECRET` and, on
 the read-only `CF_API_TOKEN`) were set at install and are never synced from ForgeGraph: every
 target has `syncSecrets: false`.
 
+Observe also has `CF_OBSERVABILITY_TOKEN` (Workers Observability Edit and Workers Scripts Read on
+the fleet account) for the Worker tab; see [docs/observability.md](../docs/observability.md).
+
 `node scripts/check-deployments.ts` (in CI) checks that each config points at the built bundle,
 that the CLI and wrangler configs agree (including retention), and that no credential is committed.
 

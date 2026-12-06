@@ -74,6 +74,8 @@ describe('all sites', () => {
       ...at('old.shop.example', 1, 10),
       ...at('preview.shop.example', 1, 3),
       ...at('', 9, 1),
+      // An app's screens: app://shop/…, whose host is the project id, not a domain.
+      ...at('shop', 6, 1),
       { project: 'shop', event: 'signup', distinct_id: 'x', daysAgo: 1, host: 'api.example' },
       ...at('elsewhere.example', 3, 1).map((e) => ({ ...e, project: 'other' })),
     ]);

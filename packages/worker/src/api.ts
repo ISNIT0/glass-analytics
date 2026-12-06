@@ -159,6 +159,12 @@ export async function apiRouter(
           'Headline stats and movers (includes upgrade notice when outdated)',
         'GET /api/sites?from=-30d':
           'Every project side by side: visitors, pageviews and trend vs the previous period',
+        'GET /api/observability?project=&from=-24h':
+          "The site's Worker: requests, failures, median/p99 latency and recent traces (Cloudflare Workers Observability, else OTLP spans)",
+        'GET /api/observability/traces/:id?project=':
+          'Every span of one trace, parents before children',
+        'POST /otlp/v1/traces':
+          'OTLP/HTTP JSON trace export (server key; X-Dataflare-Project header picks the project)',
         'GET /api/traffic?from=-30d':
           'Pageviews and ranked paths across all sites. Pass project for one site or path for its contributors.',
         'GET /api/traffic/breakdown?from=-30d':
@@ -573,6 +579,10 @@ export async function apiRouter(
     json(await service.instrumentationCoverage(params(url))),
   );
   r.get('/api/sites', async ({ url }) => json(await service.sites(params(url))));
+  r.get('/api/observability', async ({ url }) => json(await service.observability(params(url))));
+  r.get('/api/observability/traces/:id', async ({ url, params: p }) =>
+    json(await service.trace({ ...params(url), trace_id: p.id })),
+  );
   r.post('/api/query', async () => {
     const { kind, ...spec } = await body();
     return json(await service.runInsight(String(kind ?? ''), spec));

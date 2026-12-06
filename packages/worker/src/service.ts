@@ -67,7 +67,7 @@ import {
 import { runReportReadiness } from '@dataflare/core/insights/report-readiness';
 import { runRevenue } from '@dataflare/core/insights/revenue';
 import { experimentOptions, metricSchema } from '@dataflare/core/insights/schemas';
-import { MAX_SITE_HOSTS, runSites } from '@dataflare/core/insights/sites';
+import { MAX_SITE_HOSTS, runSites, siteHosts } from '@dataflare/core/insights/sites';
 import { runTraffic } from '@dataflare/core/insights/traffic';
 import { runTrafficBreakdown } from '@dataflare/core/insights/traffic-breakdown';
 import type { QueryContext, ResultBase } from '@dataflare/core/insights/types';
@@ -195,6 +195,7 @@ import {
   uploadSourcemap,
 } from './issues.ts';
 import { fetchLatestVersion } from './latest.ts';
+import { siteObservability, siteTrace } from './observability/index.ts';
 import {
   createProject,
   getProject,
@@ -536,6 +537,30 @@ export const inputs = {
       .optional()
       .describe('Start, e.g. "-30d". Default -30d.'),
     to: z.union([z.string(), z.number()]).optional(),
+  }),
+  observability: z.object({
+    project,
+    from: z
+      .union([z.string(), z.number()])
+      .optional()
+      .describe('Start, e.g. "-24h". Default -24h. Cloudflare keeps a week of Worker events.'),
+    to: z.union([z.string(), z.number()]).optional(),
+    service: z
+      .string()
+      .min(1)
+      .max(100)
+      .optional()
+      .describe("Worker script name, when the site's domains don't lead to the right Worker."),
+  }),
+  trace: z.object({
+    project,
+    trace_id: z
+      .string()
+      .regex(/^[0-9a-fA-F]{16,32}$/, 'A trace id is 32 hex characters.')
+      .describe('From the traces list of observability.'),
+    from: z.union([z.string(), z.number()]).optional(),
+    to: z.union([z.string(), z.number()]).optional(),
+    service: z.string().min(1).max(100).optional(),
   }),
   product: z.object({ project, from: reportRange.from, to: reportRange.to }),
   productQuestionScope,
@@ -2032,6 +2057,48 @@ GROUP BY event ORDER BY cur DESC, event ASC LIMIT 50`;
       })),
       dashboard: this.link('sites', { from: spec.from, to: spec.to }),
     };
+  }
+
+  /** The site's domains and range, for observability and trace. */
+  private async observabilityScope(spec: {
+    project?: string;
+    from?: string | number;
+    to?: string | number;
+    service?: string;
+  }) {
+    const ctx = await this.context(spec.project);
+    const range = resolveRange(spec.from ?? '-24h', spec.to);
+    const observed = await siteHosts([ctx.project], range.to - 30 * DAY_MS, range.to, ctx);
+    const hosts = observed.get(ctx.project)?.length
+      ? observed.get(ctx.project)!
+      : originHosts((await getProject(this.env.DB, ctx.project))?.allowedOrigins ?? []);
+    return {
+      env: this.env,
+      project: ctx.project,
+      hosts,
+      from: range.from,
+      to: range.to,
+      service: spec.service,
+    };
+  }
+
+  /**
+   * The health of the service behind a site: requests, failures, latency and recent traces,
+   * from the Cloudflare Worker serving its domains, else from OTLP spans sent to this Worker.
+   */
+  async observability(input: unknown) {
+    const scope = await this.observabilityScope(inputs.observability.parse(input));
+    return {
+      ...(await siteObservability(scope)),
+      dashboard: this.link('reports', { project: scope.project }),
+    };
+  }
+
+  /** Every span of one trace, parents before children. */
+  async trace(input: unknown) {
+    const spec = inputs.trace.parse(input);
+    const scope = await this.observabilityScope(spec);
+    return siteTrace({ ...scope, traceId: spec.trace_id.toLowerCase() });
   }
 
   private async trafficScope(project?: string) {

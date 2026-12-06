@@ -154,6 +154,16 @@ export interface Env {
   CF_ACCOUNT_ID?: string;
   /** API token with Basin SQL Read (+ catalog read) for queries. */
   CF_API_TOKEN?: string;
+
+  /**
+   * Token for Workers Observability (Workers Observability Write and Workers Scripts Read).
+   * Falls back to CF_API_TOKEN.
+   */
+  CF_OBSERVABILITY_TOKEN?: string;
+  /** Comma-separated Cloudflare account ids whose Workers serve the sites. Falls back to CF_ACCOUNT_ID. */
+  CF_OBSERVABILITY_ACCOUNTS?: string;
+  /** Delete OTLP spans older than this many days. Default 14. */
+  GLASS_SPAN_RETENTION_DAYS?: string;
 }
 
 /** Built bundles the Worker serves. Injected at build time; see scripts/build.ts. */

@@ -1,6 +1,7 @@
 import type { PathsResult } from '@dataflare/core/insights/paths';
 import type { SiteRow } from '@dataflare/core/insights/sites';
 import type { WebResult } from '@dataflare/core/insights/web';
+import type { ObservabilityResult, TraceResult, TraceSummary } from '@dataflare/core/observability';
 import { z } from 'zod/v4';
 
 export const periods = [7, 30, 90] as const;
@@ -87,6 +88,60 @@ const siteList = z.object({
     }) satisfies z.ZodType<Site>,
   ),
 });
+
+const traceSummary = z.object({
+  traceId: z.string(),
+  name: z.string(),
+  start: z.number(),
+  durationMs: z.number(),
+  spans: z.number(),
+  errors: z.number(),
+}) satisfies z.ZodType<TraceSummary>;
+
+const observabilitySchema = z.object({
+  kind: z.literal('observability'),
+  project: z.string(),
+  source: z.enum(['cloudflare', 'otlp']).nullable(),
+  service: z.string().nullable(),
+  hosts: z.array(z.string()),
+  range: z.object({ from: z.string(), to: z.string() }),
+  requests: z.number(),
+  errors: z.number(),
+  errorRate: z.number(),
+  latency: z.object({ median: z.number().nullable(), p99: z.number().nullable() }),
+  outcomes: z.array(z.object({ outcome: z.string(), count: z.number() })),
+  traces: z.array(traceSummary),
+  summary: z.string(),
+  setup: z.string().optional(),
+  warning: z.string().optional(),
+}) satisfies z.ZodType<ObservabilityResult>;
+export type Observability = z.infer<typeof observabilitySchema>;
+
+export const traceSchema = z.object({
+  kind: z.literal('trace'),
+  project: z.string(),
+  source: z.enum(['cloudflare', 'otlp']),
+  traceId: z.string(),
+  start: z.number(),
+  durationMs: z.number(),
+  spans: z.array(
+    z.object({
+      spanId: z.string(),
+      parentId: z.string().nullable(),
+      name: z.string(),
+      service: z.string(),
+      start: z.number(),
+      durationMs: z.number(),
+      status: z.enum(['ok', 'error', 'unset']),
+      attributes: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])),
+      depth: z.number(),
+    }),
+  ),
+}) satisfies z.ZodType<TraceResult>;
+export type Trace = z.infer<typeof traceSchema>;
+
+/** Cloudflare keeps a week of Worker events, so the Worker tab looks back at most 7 days. */
+export const workerDays = (days: Period) => Math.min(days, 7);
 
 export function connectionFrom(url: string, key: string): Connection {
   let address: URL;
@@ -200,4 +255,29 @@ export function fetchPaths(
     aggregateBy: 'person',
     include: { pages: true, events },
   });
+}
+
+export function fetchObservability(
+  connection: Connection,
+  project: string,
+  days: Period,
+  signal?: AbortSignal,
+) {
+  const query = new URLSearchParams({ project, from: `-${workerDays(days)}d` });
+  return request(connection, `/api/observability?${query}`, observabilitySchema, signal);
+}
+
+export function fetchTrace(
+  connection: Connection,
+  project: string,
+  traceId: string,
+  signal?: AbortSignal,
+) {
+  const query = new URLSearchParams({ project, from: '-7d' });
+  return request(
+    connection,
+    `/api/observability/traces/${encodeURIComponent(traceId)}?${query}`,
+    traceSchema,
+    signal,
+  );
 }

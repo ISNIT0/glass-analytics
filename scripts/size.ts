@@ -40,7 +40,8 @@ const BUDGETS: Record<string, number> = {
   // Includes the optional self-instrumented dashboard and its same-origin SDK bootstrap.
   // Adds Acquisition and Engagement templates and the embedded fleet dashboard views.
   // Report readiness, date-scoped events and the embedded dashboard add about 1.8 KB.
-  'packages/worker/dist/worker.js': 682,
+  // Worker observability: the Cloudflare telemetry client and OTLP ingest add about 6.7 KB.
+  'packages/worker/dist/worker.js': 689,
   'packages/cli/dist/glass.js': 42, // import, sourcemaps and stripe commands
 };
 
