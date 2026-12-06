@@ -1,11 +1,12 @@
 /** Product events for Dataflare's own dashboard and iPhone app. */
 export type UsageMode = 'live' | 'demo';
-type Report = 'overview' | 'paths';
+type Report = 'overview' | 'paths' | 'worker';
 const sections = [
   'sites',
   'overview',
   'insights',
   'paths',
+  'worker',
   'dashboards',
   'product',
   'users',

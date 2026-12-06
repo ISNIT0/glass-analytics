@@ -68,6 +68,34 @@ export const TREND_THRESHOLD = 0.2;
 /** How many hosts each site lists; the rest are usually previews and aliases. */
 export const MAX_SITE_HOSTS = 3;
 
+/**
+ * Pageview hosts per project, most pageviews first. Only hosts with a dot count: apps
+ * report screens as `app://<project>/…`, whose host is the project id, not a domain.
+ */
+function siteHostsSql(d: QueryContext['dialect'], projects: string[], from: number, to: number) {
+  return `SELECT project, host, COUNT(*) AS n
+FROM ${d.table('events')}
+WHERE project IN (${projects.map((p) => d.str(p)).join(', ')})
+  AND event = ${d.str(SYSTEM_EVENTS.pageview)}
+  AND ts_ms >= ${d.num(Math.floor(from))}
+  AND ts_ms < ${d.num(Math.ceil(to))}
+  AND host LIKE '%.%'
+GROUP BY project, host
+ORDER BY project, n DESC, host
+LIMIT 5000`;
+}
+
+/** The domains each project's pageviews came from between `from` and `to` (ms), up to `MAX_SITE_HOSTS` each. */
+export async function siteHosts(
+  projects: string[],
+  from: number,
+  to: number,
+  ctx: Omit<QueryContext, 'project'>,
+): Promise<Map<string, string[]>> {
+  if (projects.length === 0) return new Map();
+  return topHosts(await ctx.execute(siteHostsSql(ctx.dialect, projects, from, to)));
+}
+
 /** Group `(project, host, n)` rows, sorted by pageviews within a project, into each project's top hosts. */
 function topHosts(rows: Record<string, unknown>[]): Map<string, string[]> {
   const hosts = new Map<string, string[]>();
@@ -147,13 +175,7 @@ GROUP BY project, bucket
 ORDER BY project, bucket
 LIMIT 50000`;
 
-  const hostsSql = `SELECT project, host, COUNT(*) AS n
-FROM ${d.table('events')}
-WHERE ${where(prevFrom)}
-  AND host <> ''
-GROUP BY project, host
-ORDER BY project, n DESC, host
-LIMIT 5000`;
+  const hostsSql = siteHostsSql(d, projects, prevFrom, range.to);
 
   const [totalRows, seriesRows, hostRows] = await Promise.all([
     ctx.execute(totalsSql),

@@ -21,13 +21,14 @@ export function paneLayout(
 }
 
 export type CompactPage = 'auto' | 'sites' | 'report';
-export type ReportTab = 'overview' | 'paths';
+export type ReportTab = 'overview' | 'paths' | 'worker';
 
 export function reportRoute(report: string | string[] | undefined): {
   page: CompactPage;
   view: ReportTab;
 } {
-  if (report === 'overview' || report === 'paths') return { page: 'report', view: report };
+  if (report === 'overview' || report === 'paths' || report === 'worker')
+    return { page: 'report', view: report };
   return { page: report === 'sites' ? 'sites' : 'auto', view: 'overview' };
 }
 

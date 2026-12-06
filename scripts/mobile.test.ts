@@ -5,12 +5,15 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   connectionFrom,
+  fetchObservability,
   fetchPaths,
   fetchReport,
   fetchSites,
+  fetchTrace,
   pastedConnection,
   pathsSchema,
   verifyConnection,
+  workerDays,
 } from '../apps/expo/src/data.ts';
 import { paneLayout, reportRoute, visiblePanes } from '../apps/expo/src/layout.ts';
 import { dashboardPalette } from '../apps/expo/src/palette.ts';
@@ -244,4 +247,70 @@ test('compact navigation remembers the selected pane across an expanded layout',
   assert.equal(visiblePanes(false, 2, 'report'), 'report');
   assert.equal(visiblePanes(false, 1, 'sites'), 'sites');
   assert.equal(visiblePanes(true, 0, 'report'), 'sites');
+});
+
+test('the Worker tab explains setup, then shows OTLP spans and opens a trace', async (t) => {
+  const server = await startDevServer({ port: 0, demoPort: 0, memory: true, assets: TEST_ASSETS });
+  t.after(() => server.close());
+  const connection = { url: server.glassUrl, key: 'dev-read-key' };
+  const none = await fetchObservability(connection, 'demo', 30);
+  assert.equal(none.source, null);
+  assert.match(none.setup ?? '', /otlp\/v1\/traces/);
+
+  const traceId = 'ab'.repeat(16);
+  const ns = (ms: number) => String(BigInt(ms) * 1_000_000n);
+  const start = Date.now() - 60_000;
+  const span = (spanId: string, parent: string | null, ms: number, name: string) => ({
+    traceId,
+    spanId,
+    ...(parent && { parentSpanId: parent }),
+    name,
+    startTimeUnixNano: ns(start),
+    endTimeUnixNano: ns(start + ms),
+  });
+  const sent = await fetch(`${server.glassUrl}/otlp/v1/traces`, {
+    method: 'POST',
+    headers: {
+      Authorization: 'Bearer dev-admin-key',
+      'Content-Type': 'application/json',
+      'X-Dataflare-Project': 'demo',
+    },
+    body: JSON.stringify({
+      resourceSpans: [
+        {
+          resource: { attributes: [{ key: 'service.name', value: { stringValue: 'api' } }] },
+          scopeSpans: [
+            {
+              spans: [
+                span('1111111111111111', null, 250, 'GET /orders'),
+                span('2222222222222222', '1111111111111111', 200, 'SELECT orders'),
+              ],
+            },
+          ],
+        },
+      ],
+    }),
+  });
+  assert.equal(sent.status, 200);
+
+  const worker = await fetchObservability(connection, 'demo', 90);
+  assert.equal(worker.source, 'otlp');
+  assert.equal(worker.service, 'api');
+  assert.equal(worker.requests, 1);
+  assert.deepEqual(
+    worker.traces.map((x) => [x.name, x.spans]),
+    [['GET /orders', 2]],
+  );
+  const trace = await fetchTrace(connection, 'demo', traceId);
+  assert.deepEqual(
+    trace.spans.map((x) => [x.name, x.depth, x.durationMs]),
+    [
+      ['GET /orders', 0, 250],
+      ['SELECT orders', 1, 200],
+    ],
+  );
+  await assert.rejects(fetchTrace(connection, 'demo', 'cd'.repeat(16)), /HTTP 404/);
+  assert.equal(workerDays(90), 7);
+  assert.equal(workerDays(7), 7);
+  assert.deepEqual(reportRoute('worker'), { page: 'report', view: 'worker' });
 });

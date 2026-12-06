@@ -91,6 +91,24 @@ const ALL_TOOLS: ToolDefinition[] = [
     run: (s, a) => s.sites(a),
   },
   {
+    name: 'worker_health',
+    title: 'Worker health',
+    description:
+      "Health of the service behind one site: requests, failures by outcome, median and p99 latency, and the latest traces. Reads the Cloudflare Worker serving the site's domains (Workers Observability, last 7 days), else OTLP spans sent to this Worker. source is null when neither has data; setup then says how to connect one. Open a trace with get_trace.",
+    input: inputs.observability,
+    scope: 'read',
+    run: (s, a) => s.observability(a),
+  },
+  {
+    name: 'get_trace',
+    title: 'Get trace',
+    description:
+      'Every span of one trace from worker_health, parents before children, with depth, duration, status and key attributes (HTTP status, URL, DB statement). Use it to find the slow or failing step of a request.',
+    input: inputs.trace,
+    scope: 'read',
+    run: (s, a) => s.trace(a),
+  },
+  {
     name: 'pageview_traffic',
     title: 'Explore pageviews',
     description:
