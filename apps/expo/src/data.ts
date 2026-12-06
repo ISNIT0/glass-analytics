@@ -6,7 +6,9 @@ import { z } from 'zod/v4';
 export const periods = [7, 30, 90] as const;
 export type Period = (typeof periods)[number];
 export type Connection = { url: string; key: string };
-export type Site = Pick<SiteRow, 'project' | 'visitors' | 'pageviews'>;
+/** `hosts` is missing from Workers released before sites listed their domains. */
+export type Site = Pick<SiteRow, 'project' | 'visitors' | 'pageviews'> &
+  Partial<Pick<SiteRow, 'hosts'>>;
 type Totals = Pick<WebResult['totals'], 'visitors' | 'pageviews' | 'sessions' | 'bounceRate'>;
 
 const totals = z.object({
@@ -81,6 +83,7 @@ const siteList = z.object({
       project: z.string(),
       visitors: z.number(),
       pageviews: z.number(),
+      hosts: z.array(z.string()).optional(),
     }) satisfies z.ZodType<Site>,
   ),
 });

@@ -27,7 +27,6 @@
       "packages/cli/src/commands/upgrade.ts:upgrade": 48,
       "packages/core/src/insights/experiment.ts:runExperiment": 19,
       "packages/core/src/insights/report.ts:runConversions": 30,
-      "packages/core/src/insights/sites.ts:runSites": 18,
       "packages/core/src/insights/web.ts:runWeb": 22,
       "packages/core/src/replay-analysis.ts:analyseReplays": 37,
       "packages/core/src/replay-dom.ts:DomModel.mutate": 26,

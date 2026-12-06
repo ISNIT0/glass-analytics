@@ -6,6 +6,7 @@
  * 1. visitors and pageviews for the range and the previous period of the same length,
  *    plus the last pageview seen in either
  * 2. a visitors time series per project, for the sparkline
+ * 3. the hosts each project's pageviews came from, so a site shows the domains it serves
  *
  * Visitors are distinct `distinct_id`s (devices), as on the Reports page. They are
  * counted in two steps (one row per project, period and visitor, then rows per
@@ -41,6 +42,8 @@ export interface SiteRow {
   series: number[];
   /** Last pageview in the range or the previous period, as ISO time. */
   lastPageview: string | null;
+  /** Hosts seen on pageviews in the range or the previous period, most pageviews first. */
+  hosts: string[];
 }
 
 export interface SitesResult {
@@ -62,6 +65,20 @@ export interface SitesSpec {
 export const MIN_TREND_VISITORS = 20;
 /** The change that counts as gaining or losing traffic. */
 export const TREND_THRESHOLD = 0.2;
+/** How many hosts each site lists; the rest are usually previews and aliases. */
+export const MAX_SITE_HOSTS = 3;
+
+/** Group `(project, host, n)` rows, sorted by pageviews within a project, into each project's top hosts. */
+function topHosts(rows: Record<string, unknown>[]): Map<string, string[]> {
+  const hosts = new Map<string, string[]>();
+  for (const row of rows) {
+    const project = text(row.project);
+    const list = hosts.get(project) ?? [];
+    if (list.length < MAX_SITE_HOSTS) list.push(text(row.host));
+    hosts.set(project, list);
+  }
+  return hosts;
+}
 
 export function siteTrend(visitors: number, previous: number): SiteTrend {
   if (visitors === 0 && previous === 0) return 'none';
@@ -130,10 +147,20 @@ GROUP BY project, bucket
 ORDER BY project, bucket
 LIMIT 50000`;
 
-  const [totalRows, seriesRows] = await Promise.all([
+  const hostsSql = `SELECT project, host, COUNT(*) AS n
+FROM ${d.table('events')}
+WHERE ${where(prevFrom)}
+  AND host <> ''
+GROUP BY project, host
+ORDER BY project, n DESC, host
+LIMIT 5000`;
+
+  const [totalRows, seriesRows, hostRows] = await Promise.all([
     ctx.execute(totalsSql),
     ctx.execute(seriesSql),
+    ctx.execute(hostsSql),
   ]);
+  const hosts = topHosts(hostRows);
 
   const slot = new Map(buckets.map((b, i) => [b, i]));
   const series = new Map(projects.map((p) => [p, new Array<number>(buckets.length).fill(0)]));
@@ -158,10 +185,24 @@ LIMIT 50000`;
       trend: siteTrend(visitors, previous.visitors),
       series: series.get(project) ?? [],
       lastPageview: last === null ? null : iso(last),
+      hosts: hosts.get(project) ?? [],
     };
   });
   sites.sort((a, b) => b.visitors - a.visitors || a.project.localeCompare(b.project));
 
+  return {
+    kind: 'sites',
+    interval,
+    buckets,
+    sites,
+    range: { from: iso(range.from), to: iso(range.to) },
+    summary: sitesSummary(sites),
+    sql: [totalsSql, seriesSql, hostsSql],
+  };
+}
+
+/** One line on the sites gaining, losing, stopped and new, for agents and the page header. */
+function sitesSummary(sites: SiteRow[]): string {
   const named = (t: SiteTrend) => sites.filter((s) => s.trend === t).map((s) => s.project);
   const pct = (s: SiteRow) =>
     s.change === null ? '' : ` ${s.change > 0 ? '+' : ''}${fmt(s.change, 'percent')}`;
@@ -177,14 +218,5 @@ LIMIT 50000`;
   if (named('stopped').length)
     parts.push(`No pageviews this period (check the tag): ${named('stopped').join(', ')}.`);
   if (named('new').length) parts.push(`New this period: ${named('new').join(', ')}.`);
-
-  return {
-    kind: 'sites',
-    interval,
-    buckets,
-    sites,
-    range: { from: iso(range.from), to: iso(range.to) },
-    summary: parts.join(' '),
-    sql: [totalsSql, seriesSql],
-  };
+  return parts.join(' ');
 }

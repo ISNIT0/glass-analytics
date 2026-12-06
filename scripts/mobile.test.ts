@@ -81,7 +81,7 @@ test('the mobile read key lists sites and reads the selected period under a moun
   });
   assert.ok(capture.ok);
   const rows = await fetchSites(connection, 7);
-  assert.deepEqual(rows, [{ project: 'demo', visitors: 1, pageviews: 1 }]);
+  assert.deepEqual(rows, [{ project: 'demo', visitors: 1, pageviews: 1, hosts: ['example.org'] }]);
   const week = await fetchReport(connection, 'demo', 7);
   assert.equal(week.totals.visitors, 1);
   assert.deepEqual(week.breakdowns.pages, [{ value: '/pricing', visitors: 1, count: 1 }]);
