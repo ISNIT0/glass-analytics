@@ -51,6 +51,9 @@ export class LakeStore implements EventStore {
   }
 
   async write(events: StoredEvent[]): Promise<void> {
+    // Pipelines rejects an empty array (CF_PIPELINE_INVALID_DATA), so an import whose
+    // events were all dropped would answer 500 instead of accepted: 0.
+    if (events.length === 0) return;
     if (!this.env.EVENTS_STREAM)
       throw new HttpError(
         503,

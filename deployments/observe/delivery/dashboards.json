@@ -1,0 +1,403 @@
+{
+  "project": "delivery",
+  "dashboards": [
+    {
+      "name": "Queue & capacity",
+      "description": "How long CI builds wait for a runner and how long they run (DATFLR-57, events from ForgeGraph's delivery exporter, FORGE-511).",
+      "tiles": [
+        {
+          "key": "queue-wait-daily",
+          "name": "Queue wait, median and p95",
+          "description": "Time from ForgeGraph queuing a build to it starting. Builds reported after they finished have no queue time.",
+          "kind": "trends",
+          "width": 12,
+          "spec": {
+            "series": [
+              {
+                "event": "build.started",
+                "math": "median",
+                "property": "wait_ms",
+                "label": "median wait (ms)"
+              },
+              {
+                "event": "build.started",
+                "math": "p95",
+                "property": "wait_ms",
+                "label": "p95 wait (ms)"
+              }
+            ],
+            "interval": "day",
+            "from": "-30d"
+          }
+        },
+        {
+          "key": "queue-wait-by-runner",
+          "name": "Queue wait p95 by runner",
+          "kind": "trends",
+          "spec": {
+            "series": [{ "event": "build.started", "math": "p95", "property": "wait_ms" }],
+            "breakdown": "runner",
+            "interval": "week",
+            "from": "-30d",
+            "display": "bar_value"
+          }
+        },
+        {
+          "key": "run-time-by-repo",
+          "name": "Run time median by repo",
+          "kind": "trends",
+          "spec": {
+            "series": [{ "event": "build.finished", "math": "median", "property": "duration_ms" }],
+            "breakdown": "repo",
+            "breakdownLimit": 15,
+            "interval": "week",
+            "from": "-30d",
+            "display": "bar_value"
+          }
+        },
+        {
+          "key": "run-time-p95-by-pipeline",
+          "name": "Run time p95 by pipeline",
+          "kind": "trends",
+          "spec": {
+            "series": [{ "event": "build.finished", "math": "p95", "property": "duration_ms" }],
+            "breakdown": "pipeline",
+            "breakdownLimit": 15,
+            "interval": "week",
+            "from": "-30d",
+            "display": "bar_value"
+          }
+        },
+        {
+          "key": "builds-per-day-by-runner",
+          "name": "Builds per day by runner",
+          "kind": "trends",
+          "width": 12,
+          "spec": {
+            "series": [{ "event": "build.finished", "math": "total" }],
+            "breakdown": "runner",
+            "interval": "day",
+            "from": "-30d",
+            "display": "bar"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reliability",
+      "description": "Pass, fail and cancel rates of CI builds by repository and pipeline (DATFLR-57).",
+      "tiles": [
+        {
+          "key": "build-outcomes-daily",
+          "name": "Build outcomes per day",
+          "kind": "trends",
+          "width": 12,
+          "spec": {
+            "series": [{ "event": "build.finished", "math": "total" }],
+            "breakdown": "status",
+            "interval": "day",
+            "from": "-30d",
+            "display": "bar"
+          }
+        },
+        {
+          "key": "build-failure-rate",
+          "name": "Failure and cancel rate",
+          "kind": "trends",
+          "spec": {
+            "series": [
+              {
+                "event": "build.finished",
+                "math": "total",
+                "filters": [{ "property": "status", "value": "failed" }]
+              },
+              {
+                "event": "build.finished",
+                "math": "total",
+                "filters": [{ "property": "status", "value": "cancelled" }]
+              },
+              { "event": "build.finished", "math": "total" }
+            ],
+            "formulas": [
+              { "expr": "A / C", "label": "failed share" },
+              { "expr": "B / C", "label": "cancelled share" }
+            ],
+            "formulaOnly": true,
+            "interval": "week",
+            "from": "-90d"
+          }
+        },
+        {
+          "key": "failures-by-repo",
+          "name": "Failed builds by repo",
+          "kind": "trends",
+          "spec": {
+            "series": [
+              {
+                "event": "build.finished",
+                "math": "total",
+                "filters": [{ "property": "status", "value": "failed" }]
+              }
+            ],
+            "breakdown": "repo",
+            "breakdownLimit": 15,
+            "interval": "week",
+            "from": "-30d",
+            "display": "bar_value"
+          }
+        },
+        {
+          "key": "outcomes-by-repo",
+          "name": "Pass / fail / cancel by repo",
+          "kind": "trends",
+          "width": 12,
+          "height": 2,
+          "spec": {
+            "series": [{ "event": "build.finished", "math": "total" }],
+            "breakdown": ["repo", "status"],
+            "breakdownLimit": 50,
+            "interval": "month",
+            "from": "-30d",
+            "display": "table"
+          }
+        },
+        {
+          "key": "failures-by-pipeline",
+          "name": "Failed builds by pipeline",
+          "kind": "trends",
+          "spec": {
+            "series": [
+              {
+                "event": "build.finished",
+                "math": "total",
+                "filters": [{ "property": "status", "value": "failed" }]
+              }
+            ],
+            "breakdown": "pipeline",
+            "breakdownLimit": 15,
+            "interval": "week",
+            "from": "-30d",
+            "display": "bar_value"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Lead time",
+      "description": "Push to merge to production, one changeset at a time. PR changesets are linked to a production deploy when ForgeGraph records the deploy against them; pushes to main are measured from push to production (DATFLR-57).",
+      "tiles": [
+        {
+          "key": "lead-time-pr-funnel",
+          "name": "PR: push → merge → production",
+          "kind": "funnel",
+          "width": 12,
+          "spec": {
+            "steps": [
+              {
+                "event": "change.pushed",
+                "filters": [{ "property": "branch", "op": "not_in", "value": ["main", "master"] }]
+              },
+              { "event": "change.merged" },
+              {
+                "event": "deploy.finished",
+                "filters": [
+                  { "property": "stage", "value": "production" },
+                  { "property": "status", "value": "succeeded" }
+                ]
+              }
+            ],
+            "window": "30d",
+            "from": "-30d"
+          }
+        },
+        {
+          "key": "lead-time-pr-to-production",
+          "name": "PR push to production, time to convert",
+          "kind": "funnel",
+          "spec": {
+            "steps": [
+              {
+                "event": "change.pushed",
+                "filters": [{ "property": "branch", "op": "not_in", "value": ["main", "master"] }]
+              },
+              { "event": "change.merged" },
+              {
+                "event": "deploy.finished",
+                "filters": [
+                  { "property": "stage", "value": "production" },
+                  { "property": "status", "value": "succeeded" }
+                ]
+              }
+            ],
+            "window": "30d",
+            "viz": "time_to_convert",
+            "fromStep": 1,
+            "toStep": 3,
+            "from": "-30d"
+          }
+        },
+        {
+          "key": "lead-time-main-funnel",
+          "name": "Main: push → CI passed → production",
+          "kind": "funnel",
+          "spec": {
+            "steps": [
+              {
+                "event": "change.pushed",
+                "filters": [{ "property": "branch", "op": "in", "value": ["main", "master"] }]
+              },
+              {
+                "event": "build.finished",
+                "filters": [{ "property": "status", "value": "passed" }]
+              },
+              {
+                "event": "deploy.finished",
+                "filters": [
+                  { "property": "stage", "value": "production" },
+                  { "property": "status", "value": "succeeded" }
+                ]
+              }
+            ],
+            "window": "7d",
+            "from": "-30d"
+          }
+        },
+        {
+          "key": "time-open-before-merge",
+          "name": "Time open before merge, median and p90",
+          "kind": "trends",
+          "width": 12,
+          "spec": {
+            "series": [
+              {
+                "event": "change.merged",
+                "math": "median",
+                "property": "open_ms",
+                "label": "median open (ms)"
+              },
+              {
+                "event": "change.merged",
+                "math": "p90",
+                "property": "open_ms",
+                "label": "p90 open (ms)"
+              }
+            ],
+            "interval": "week",
+            "from": "-90d"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Deploys",
+      "description": "Deploy frequency, failures and rollbacks by app and stage. A deploy that a newer one replaced counts as succeeded; rollbacks are deploys with trigger rollback (DATFLR-57).",
+      "tiles": [
+        {
+          "key": "deploys-per-day-by-stage",
+          "name": "Deploys per day by stage",
+          "kind": "trends",
+          "width": 12,
+          "spec": {
+            "series": [{ "event": "deploy.finished", "math": "total" }],
+            "breakdown": "stage",
+            "interval": "day",
+            "from": "-30d",
+            "display": "bar"
+          }
+        },
+        {
+          "key": "production-deploy-outcomes",
+          "name": "Production deploys by outcome",
+          "kind": "trends",
+          "spec": {
+            "series": [
+              {
+                "event": "deploy.finished",
+                "math": "total",
+                "filters": [{ "property": "stage", "value": "production" }]
+              }
+            ],
+            "breakdown": "status",
+            "interval": "week",
+            "from": "-90d",
+            "display": "bar"
+          }
+        },
+        {
+          "key": "deploy-failure-classes",
+          "name": "Deploy failures by class",
+          "kind": "trends",
+          "spec": {
+            "series": [
+              {
+                "event": "deploy.finished",
+                "math": "total",
+                "filters": [{ "property": "status", "value": "failed" }]
+              }
+            ],
+            "breakdown": "failure_class",
+            "breakdownLimit": 15,
+            "interval": "month",
+            "from": "-30d",
+            "display": "table"
+          }
+        },
+        {
+          "key": "rollbacks-and-recoveries",
+          "name": "Rollbacks and source recoveries",
+          "kind": "trends",
+          "spec": {
+            "series": [
+              {
+                "event": "deploy.finished",
+                "math": "total",
+                "filters": [{ "property": "trigger", "value": "rollback" }],
+                "label": "rollbacks"
+              },
+              {
+                "event": "deploy.finished",
+                "math": "total",
+                "filters": [{ "property": "trigger", "value": "source-recovery" }],
+                "label": "source recoveries"
+              }
+            ],
+            "interval": "week",
+            "from": "-90d",
+            "display": "bar"
+          }
+        },
+        {
+          "key": "production-deploys-by-app",
+          "name": "Production deploys by app",
+          "kind": "trends",
+          "spec": {
+            "series": [
+              {
+                "event": "deploy.finished",
+                "math": "total",
+                "filters": [{ "property": "stage", "value": "production" }]
+              }
+            ],
+            "breakdown": "app",
+            "breakdownLimit": 20,
+            "interval": "month",
+            "from": "-30d",
+            "display": "bar_value"
+          }
+        },
+        {
+          "key": "deploy-duration-by-platform",
+          "name": "Deploy duration p95 by platform",
+          "kind": "trends",
+          "spec": {
+            "series": [{ "event": "deploy.finished", "math": "p95", "property": "duration_ms" }],
+            "breakdown": "platform",
+            "interval": "week",
+            "from": "-30d",
+            "display": "bar_value"
+          }
+        }
+      ]
+    }
+  ]
+}
