@@ -1,5 +1,5 @@
 // Dataflare client for React Native / Expo apps (observe.gmac.io, DATFLR-14).
-// Canonical source: gmackie/glass-analytics packages/native/src/dataflare-native.ts.
+// Canonical source: gmackie/dataflare packages/native/src/dataflare-native.ts.
 // Copy this one file into an app (for example lib/dataflare-native.ts) and don't edit it there;
 // configure it through createDataflare(). It has no dependencies: pass AsyncStorage (or any
 // store with the same three async methods) so ids survive restarts.
