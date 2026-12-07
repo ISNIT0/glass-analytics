@@ -65,6 +65,8 @@ export interface ObservabilityResult {
   setup?: string;
   /** A source that failed before the fallback was used, and why. */
   warning?: string;
+  /** OTLP (e.g. Effect) request metrics, endpoints and traces, when the site sends any. */
+  app?: AppTelemetry;
 }
 
 export interface TraceResult {
@@ -153,4 +155,59 @@ export function observabilitySummary(
     ? ` ${r.errors} failed (${(r.errorRate * 100).toFixed(1)}%${failing ? `: ${failing}` : ''}).`
     : ' No failures.';
   return `${from}: ${r.requests} requests, median ${ms(r.latency.median)}, p99 ${ms(r.latency.p99)}.${errors}`;
+}
+
+/** Upper bounds (ms) of the latency histogram buckets; the last bucket is everything above. */
+export const HISTOGRAM_BOUNDS = [5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10_000, 30_000];
+/** Number of histogram buckets: one per bound, plus the overflow. */
+export const HISTOGRAM_SIZE = HISTOGRAM_BOUNDS.length + 1;
+
+export function histogramBucket(ms: number): number {
+  const i = HISTOGRAM_BOUNDS.findIndex((bound) => ms <= bound);
+  return i === -1 ? HISTOGRAM_BOUNDS.length : i;
+}
+
+/**
+ * The value at quantile `q` from bucket counts, interpolated linearly inside its bucket.
+ * The overflow bucket reports its lower bound. Null without counts.
+ */
+export function histogramQuantile(counts: number[], q: number): number | null {
+  const total = counts.reduce((n, c) => n + c, 0);
+  if (total === 0) return null;
+  const rank = q * total;
+  let seen = 0;
+  for (let i = 0; i < counts.length; i++) {
+    const count = counts[i] ?? 0;
+    if (count > 0 && seen + count >= rank) {
+      const low = i === 0 ? 0 : HISTOGRAM_BOUNDS[i - 1]!;
+      const high = HISTOGRAM_BOUNDS[i];
+      if (high === undefined) return low;
+      return Math.round(low + ((high - low) * Math.max(0, rank - seen)) / count);
+    }
+    seen += count;
+  }
+  return HISTOGRAM_BOUNDS[HISTOGRAM_BOUNDS.length - 1]!;
+}
+
+/** An endpoint (root span name) of an OTLP service, over the range. */
+export interface EndpointStats {
+  name: string;
+  service: string;
+  requests: number;
+  errors: number;
+  errorRate: number;
+  latency: { median: number | null; p99: number | null };
+}
+
+/** The OTLP (e.g. Effect) side of a site: request metrics from every span, traces sampled. */
+export interface AppTelemetry {
+  services: string[];
+  requests: number;
+  errors: number;
+  errorRate: number;
+  latency: { median: number | null; p99: number | null };
+  /** Busiest first. */
+  endpoints: EndpointStats[];
+  /** Stored traces: failures, slow requests and a sample; most recent first. */
+  traces: TraceSummary[];
 }

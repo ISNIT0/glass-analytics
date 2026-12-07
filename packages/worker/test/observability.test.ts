@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test';
 import type { ObservabilityResult, TraceResult } from '@dataflare/core/observability';
 import { runMaintenance } from '../src/cron.ts';
 import { clearCloudflareCache, healthFrom, spansFrom } from '../src/observability/cloudflare.ts';
-import { parseOtlp } from '../src/observability/otlp.ts';
+import { parseOtlp } from '../src/observability/otlp-parse.ts';
 import { D1Store } from '../src/stores/d1.ts';
 import { READ, testApp, wire } from './harness.ts';
 
@@ -300,7 +300,15 @@ describe('worker observability', () => {
     assert.equal(r.service, 'api-go');
     assert.equal(r.requests, 2);
     assert.equal(r.errors, 1);
-    assert.deepEqual(r.latency, { median: 120, p99: 900 });
+    // From the latency histogram: 120 ms falls in 100–250, 900 ms in 500–1000.
+    assert.deepEqual(r.latency, { median: 250, p99: 990 });
+    assert.deepEqual(
+      r.app?.endpoints.map((e) => [e.name, e.requests, e.errors]),
+      [
+        ['span 1', 1, 0],
+        ['span 3', 1, 1],
+      ],
+    );
     assert.deepEqual(r.outcomes, [
       { outcome: 'ok', count: 1 },
       { outcome: 'error', count: 1 },
@@ -328,6 +336,7 @@ describe('worker observability', () => {
       'http.status_code': 200,
       retry: false,
       ratio: 0.5,
+      'span.kind': 'unspecified',
     });
   });
 
@@ -360,14 +369,19 @@ describe('worker observability', () => {
     assert.equal((await post(spans, { key: null })).status, 401);
     assert.equal((await post('x', { type: 'application/x-protobuf' })).status, 415);
     assert.equal((await post('not json')).status, 400);
-    // service.name api-go isn't a project; the header picks one.
-    assert.equal((await post(spans)).status, 404);
+    // service.name api-go isn't a project: its spans are dropped and counted; the header picks one.
+    const dropped = await post(spans);
+    assert.equal(dropped.status, 200);
+    assert.deepEqual(((await dropped.json()) as { partialSuccess: unknown }).partialSuccess, {
+      rejectedSpans: 1,
+      errorMessage: 'Spans of services that map to no project were dropped.',
+    });
     assert.equal((await post(spans, { project: 'nope' })).status, 404);
     assert.equal((await post(spans, { project: 'api' })).status, 200);
     assert.equal((await post({ resourceSpans: [] })).status, 200);
     const many = otlpBody(
       'api',
-      Array.from({ length: 2001 }, (_, i) => ({ trace: 5, span: i + 1, ms: 1 })),
+      Array.from({ length: 5001 }, (_, i) => ({ trace: 5, span: i + 1, ms: 1 })),
     );
     assert.equal((await post(many)).status, 413);
   });
@@ -382,11 +396,12 @@ describe('worker observability', () => {
     const soon = await runMaintenance(t.env, store, NOW, { hourly: false });
     assert.equal(soon.tasks.spanRetention, 0);
     const later = await runMaintenance(t.env, store, NOW + 2 * 86_400_000, { hourly: false });
-    assert.equal(later.tasks.spanRetention, 1);
+    // The span and its request's metric row.
+    assert.equal(later.tasks.spanRetention, 2);
   });
 
   it('reads OTLP JSON value types and skips spans without valid ids', () => {
-    const { spans, projects } = parseOtlp({
+    const resources = parseOtlp({
       resourceSpans: [
         {
           resource: { attributes: [{ key: 'service.name', value: { stringValue: 'svc' } }] },
@@ -397,6 +412,7 @@ describe('worker observability', () => {
                 {
                   traceId: hex(1, 32).toUpperCase(),
                   spanId: hex(2, 16),
+                  kind: 'SPAN_KIND_SERVER',
                   status: { code: 'STATUS_CODE_OK' },
                   attributes: [{ key: 'empty' }, { key: 'n', value: { intValue: 3 } }],
                 },
@@ -407,13 +423,20 @@ describe('worker observability', () => {
         {},
       ],
     });
-    assert.deepEqual(projects, ['svc']);
-    assert.equal(spans.length, 1);
-    assert.equal(spans[0]!.traceId, hex(1, 32));
-    assert.equal(spans[0]!.name, 'span');
-    assert.equal(spans[0]!.status, 'ok');
-    assert.deepEqual(spans[0]!.attributes, { n: 3 });
-    assert.deepEqual(parseOtlp(null), { spans: [], projects: [] });
+    assert.deepEqual(
+      resources.map((r) => [r.service, r.project, r.spans.length]),
+      [
+        ['svc', null, 1],
+        ['', null, 0],
+      ],
+    );
+    const span = resources[0]!.spans[0]!;
+    assert.equal(span.traceId, hex(1, 32));
+    assert.equal(span.name, 'span');
+    assert.equal(span.status, 'ok');
+    assert.equal(span.request, true);
+    assert.deepEqual(span.attributes, { n: 3, 'span.kind': 'server' });
+    assert.deepEqual(parseOtlp(null), []);
   });
 
   it('normalises sparse Cloudflare responses', () => {

@@ -14,7 +14,7 @@ Dataflare reads Cloudflare first and falls back to OTLP spans.
 
 Dataflare finds the Worker serving a site from the site's domains: the hosts its pageviews come
 from, or its allowed origins before it has any. It matches them against Workers custom domains and
-`<script>.<subdomain>.workers.dev`. Pass `service=<script>` to name a Worker yourself.
+`<script>.<subdomain>.workers.dev`. Pass `service=<script>`, or set the project's `worker` setting, to name a Worker yourself.
 
 1. Turn on traces in the site Worker's wrangler config:
 
@@ -35,10 +35,10 @@ from, or its allowed origins before it has any. It matches them against Workers 
 
 Workers Observability keeps events for 7 days, so longer ranges are cut to the last week.
 
-## OTLP (fallback)
+## OTLP and Effect
 
-For services that don't run on Workers, or Workers without traces, send OTLP/HTTP traces with
-JSON encoding to the Dataflare Worker using the server key (`dataflare key --server`):
+Effect apps (and any OpenTelemetry service) send OTLP/HTTP traces with JSON encoding to the
+Dataflare Worker using the server key (`dataflare key --server`). Send them directly:
 
 ```sh
 OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=https://<dataflare>/otlp/v1/traces
@@ -46,7 +46,37 @@ OTEL_EXPORTER_OTLP_PROTOCOL=http/json
 OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer <server key>,X-Dataflare-Project=<project>"
 ```
 
-The project comes from `X-Dataflare-Project`, then the `dataflare.project` resource attribute, then
-a `service.name` that is a project id. A root span (no parent) counts as one request; a span with
-status ERROR counts as a failure. Requests carry at most 2,000 spans. Spans are kept for 14 days
-(`GLASS_SPAN_RETENTION_DAYS`). Protobuf isn't supported: the endpoint answers 415.
+or forward them from a collector, with one more exporter in its traces pipeline:
+
+```yaml
+exporters:
+  otlphttp/dataflare:
+    traces_endpoint: https://<dataflare>/otlp/v1/traces
+    encoding: json
+    headers: { Authorization: "Bearer ${env:DATAFLARE_SERVER_KEY}" }
+```
+
+A collector batch carries many services. Each service's spans go to a project: the
+`X-Dataflare-Project` header (which applies to the whole request), else the `dataflare.project`
+resource attribute, else a project whose `services` setting lists the `service.name`, else the
+project whose id is the service name, with or without a `-web`, `-api`, `-app`, `-worker`,
+`-onebox`, `-server` or `-console` suffix. Previews (`-beta`, `-staging`, `-preview`, `-pr-N`)
+and services that match no project are dropped, and the response's `partialSuccess.rejectedSpans`
+counts them.
+
+What's kept:
+
+- **Every request** (a server span, or a span without a parent) counts towards per-endpoint
+  metrics: requests, failures and a latency histogram per root span name, in 5-minute buckets.
+  Ids in names (`/orders/123`) fold to `:id`.
+- **Whole traces** are stored when any span failed, a request took at least `GLASS_SPAN_SLOW_MS`
+  (default 1000), or the trace id falls in the `GLASS_SPAN_SAMPLE_RATE` sample (default 1, all;
+  observe.gmac.io keeps 1%). The same traces are sampled in every batch.
+- **Failures:** the span status message and the first `exception` event (`exception.type`,
+  `exception.message`, `exception.stacktrace`, up to 3,000 characters). That's where Effect records
+  a failure's `Cause`.
+
+Both are kept for 14 days (`GLASS_SPAN_RETENTION_DAYS`). The response's `app` holds the OTLP view
+(services, totals, top endpoints and stored traces). When a site has no Cloudflare Worker, the
+OTLP numbers are the site's numbers. Requests carry at most 5,000 spans. Protobuf isn't
+supported: the endpoint answers 415.

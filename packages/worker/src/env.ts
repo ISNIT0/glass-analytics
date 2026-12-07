@@ -162,8 +162,12 @@ export interface Env {
   CF_OBSERVABILITY_TOKEN?: string;
   /** Comma-separated Cloudflare account ids whose Workers serve the sites. Falls back to CF_ACCOUNT_ID. */
   CF_OBSERVABILITY_ACCOUNTS?: string;
-  /** Delete OTLP spans older than this many days. Default 14. */
+  /** Delete OTLP spans and span metrics older than this many days. Default 14. */
   GLASS_SPAN_RETENTION_DAYS?: string;
+  /** Share of OTLP traces stored whole, besides failed and slow ones (0–1). Default 1. */
+  GLASS_SPAN_SAMPLE_RATE?: string;
+  /** OTLP requests at least this slow (ms) keep their whole trace. Default 1000. */
+  GLASS_SPAN_SLOW_MS?: string;
 }
 
 /** Built bundles the Worker serves. Injected at build time; see scripts/build.ts. */

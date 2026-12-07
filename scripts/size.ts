@@ -41,7 +41,8 @@ const BUDGETS: Record<string, number> = {
   // Adds Acquisition and Engagement templates and the embedded fleet dashboard views.
   // Report readiness, date-scoped events and the embedded dashboard add about 1.8 KB.
   // Worker observability: the Cloudflare telemetry client and OTLP ingest add about 6.7 KB.
-  'packages/worker/dist/worker.js': 689,
+  // Effect traces: collector routing, per-endpoint metrics and sampling add about 2.3 KB.
+  'packages/worker/dist/worker.js': 692,
   'packages/cli/dist/glass.js': 42, // import, sourcemaps and stripe commands
 };
 

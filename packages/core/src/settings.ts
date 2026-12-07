@@ -125,6 +125,19 @@ export const projectSettingsSchema = z.object({
     })
     .optional()
     .describe('Error tracking alerts, sent through a destination.'),
+  services: z
+    .array(z.string().min(1).max(100))
+    .max(20)
+    .optional()
+    .describe(
+      'OpenTelemetry service.name values whose traces belong to this project, when they differ from the project id (e.g. ["forgegraf"]).',
+    ),
+  worker: z
+    .string()
+    .min(1)
+    .max(100)
+    .optional()
+    .describe("Cloudflare Worker script serving this project, when its domains don't lead to it."),
 });
 
 export type ProjectSettings = z.infer<typeof projectSettingsSchema>;

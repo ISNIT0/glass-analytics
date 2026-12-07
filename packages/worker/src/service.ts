@@ -2078,7 +2078,7 @@ GROUP BY event ORDER BY cur DESC, event ASC LIMIT 50`;
       hosts,
       from: range.from,
       to: range.to,
-      service: spec.service,
+      service: spec.service ?? ctx.settings.worker,
     };
   }
 

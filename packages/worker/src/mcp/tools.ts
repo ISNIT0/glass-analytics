@@ -94,7 +94,7 @@ const ALL_TOOLS: ToolDefinition[] = [
     name: 'worker_health',
     title: 'Worker health',
     description:
-      "Health of the service behind one site: requests, failures by outcome, median and p99 latency, and the latest traces. Reads the Cloudflare Worker serving the site's domains (Workers Observability, last 7 days), else OTLP spans sent to this Worker. source is null when neither has data; setup then says how to connect one. Open a trace with get_trace.",
+      "Health of the service behind one site: requests, failures by outcome, median and p99 latency, and the latest traces. Reads the Cloudflare Worker serving the site's domains (Workers Observability, last 7 days), else OTLP spans sent to this Worker. app adds OTLP (e.g. Effect) request metrics per endpoint and stored traces (failures, slow requests and a sample), with exception type, message and stack on failed spans. source is null when neither has data; setup then says how to connect one. Open a trace with get_trace.",
     input: inputs.observability,
     scope: 'read',
     run: (s, a) => s.observability(a),
