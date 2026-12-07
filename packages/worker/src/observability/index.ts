@@ -4,6 +4,7 @@
  */
 
 import {
+  type AppTelemetry,
   type ObservabilityResult,
   observabilitySummary,
   placeSpans,
@@ -11,13 +12,13 @@ import {
   traceExtent,
 } from '@dataflare/core/observability';
 import { iso } from '@dataflare/core/time';
-import type { D1Database, Env } from '../env.ts';
+import type { Env } from '../env.ts';
 import { HttpError } from '../http.ts';
 import { CLOUDFLARE_RETENTION_MS, CloudflareTelemetry, type WorkerRef } from './cloudflare.ts';
-import { otlpHealth, otlpTrace } from './otlp.ts';
+import { appTelemetry, otlpTrace } from './otlp.ts';
 
 const OBSERVABILITY_SETUP =
-  "Cloudflare: set CF_OBSERVABILITY_TOKEN (Workers Observability Write, Workers Scripts Read) and CF_OBSERVABILITY_ACCOUNTS on this Worker, and turn on observability traces in the site Worker's wrangler config. Anything else: send OTLP/HTTP JSON traces to <this Worker>/otlp/v1/traces with the server key and X-Dataflare-Project.";
+  "Cloudflare: set CF_OBSERVABILITY_TOKEN (Workers Observability Write, Workers Scripts Read) and CF_OBSERVABILITY_ACCOUNTS on this Worker, and turn on observability traces in the site Worker's wrangler config. Anything else: send OTLP/HTTP JSON traces to <this Worker>/otlp/v1/traces with the server key; spans go to the project named by X-Dataflare-Project, the dataflare.project resource attribute, the project's services setting, or a service.name equal to the project id.";
 
 interface Scope {
   env: Env;
@@ -78,9 +79,9 @@ async function fromCloudflare(cf: CloudflareTelemetry, worker: WorkerRef, scope:
   });
 }
 
-async function fromOtlp(db: D1Database, scope: Scope, warning?: string) {
-  const health = await otlpHealth(db, scope.project, scope.from, scope.to);
-  if (!health)
+/** The OTLP view as the site's numbers, when Cloudflare has nothing for it. */
+function fromApp(scope: Scope, app: AppTelemetry | null, warning?: string) {
+  if (!app)
     return result(scope, scope.from, {
       source: null,
       service: null,
@@ -94,29 +95,38 @@ async function fromOtlp(db: D1Database, scope: Scope, warning?: string) {
     });
   return result(scope, scope.from, {
     source: 'otlp',
-    service: health.service,
-    requests: health.requests,
-    errors: health.errors,
-    latency: { median: health.median, p99: health.p99 },
+    service: app.services.join(', ') || null,
+    requests: app.requests,
+    errors: app.errors,
+    latency: app.latency,
     outcomes: [
-      { outcome: 'ok', count: health.requests - health.errors },
-      { outcome: 'error', count: health.errors },
+      { outcome: 'ok', count: app.requests - app.errors },
+      { outcome: 'error', count: app.errors },
     ].filter((o) => o.count > 0),
-    traces: health.traces,
+    traces: app.traces,
+    app,
     ...(warning && { warning }),
   });
 }
 
+/**
+ * The site's Cloudflare Worker numbers when there is a Worker, else its OTLP numbers; with the
+ * OTLP (e.g. Effect) endpoints and traces attached as `app` either way.
+ */
 export async function siteObservability(scope: Scope): Promise<ObservabilityResult> {
   const cf = CloudflareTelemetry.fromEnv(scope.env);
+  const appPromise = appTelemetry(scope.env.DB, scope.project, scope.from, scope.to);
   let warning: string | undefined;
   try {
     const worker = await cloudflareWorker(cf, scope);
-    if (cf && worker) return await fromCloudflare(cf, worker, scope);
+    if (cf && worker) {
+      const [worked, app] = await Promise.all([fromCloudflare(cf, worker, scope), appPromise]);
+      return app ? { ...worked, app } : worked;
+    }
   } catch (err) {
     warning = err instanceof Error ? err.message : String(err);
   }
-  return fromOtlp(scope.env.DB, scope, warning);
+  return fromApp(scope, await appPromise, warning);
 }
 
 export async function siteTrace(scope: Scope & { traceId: string }): Promise<TraceResult> {

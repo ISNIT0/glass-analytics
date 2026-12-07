@@ -188,8 +188,18 @@ const ROUTES: Record<string, Route> = {
     }),
   '/otlp/v1/traces': post(async (c) => {
     await requireScope(c.request, c.env, 'server');
-    await handleOtlpTraces(c.request, c.env);
-    return withCors(json({ partialSuccess: {} }));
+    const result = await handleOtlpTraces(c.request, c.env);
+    // OTLP's partial success: spans of services that aren't a project here were dropped.
+    return withCors(
+      json({
+        partialSuccess: result.rejected
+          ? {
+              rejectedSpans: result.rejected,
+              errorMessage: 'Spans of services that map to no project were dropped.',
+            }
+          : {},
+      }),
+    );
   }),
   '/mcp': async (c) => {
     const scope = await requireScope(c.request, c.env, 'read');
