@@ -114,7 +114,46 @@ const observabilitySchema = z.object({
   summary: z.string(),
   setup: z.string().optional(),
   warning: z.string().optional(),
+  app: z
+    .object({
+      services: z.array(z.string()),
+      requests: z.number(),
+      errors: z.number(),
+      errorRate: z.number(),
+      latency: z.object({ median: z.number().nullable(), p99: z.number().nullable() }),
+      endpoints: z.array(
+        z.object({
+          name: z.string(),
+          service: z.string(),
+          requests: z.number(),
+          errors: z.number(),
+          errorRate: z.number(),
+          latency: z.object({ median: z.number().nullable(), p99: z.number().nullable() }),
+        }),
+      ),
+      traces: z.array(traceSummary),
+    })
+    .optional(),
 }) satisfies z.ZodType<ObservabilityResult>;
+export type AppTelemetry = NonNullable<Observability['app']>;
+
+const workerAlertsSchema = z.object({
+  alerts: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      watches: z.string(),
+      state: z.enum(['ok', 'firing', 'errored']),
+      enabled: z.boolean(),
+      lastValue: z.number().nullable(),
+      lastCheckedAt: z.number().nullable(),
+      startedAt: z.number().nullable(),
+      error: z.string().nullable(),
+      spec: z.object({ metric: z.string(), severity: z.string() }),
+    }),
+  ),
+});
+export type WorkerAlertItem = z.infer<typeof workerAlertsSchema>['alerts'][number];
 export type Observability = z.infer<typeof observabilitySchema>;
 
 export const traceSchema = z.object({
@@ -280,4 +319,20 @@ export function fetchTrace(
     traceSchema,
     signal,
   );
+}
+
+/** A site's Worker alerts. Workers released before alerts answer 404: no alerts. */
+export async function fetchWorkerAlerts(
+  connection: Connection,
+  project: string,
+  signal?: AbortSignal,
+): Promise<WorkerAlertItem[]> {
+  const query = new URLSearchParams({ project });
+  try {
+    return (await request(connection, `/api/worker-alerts?${query}`, workerAlertsSchema, signal))
+      .alerts;
+  } catch (err) {
+    if (err instanceof Error && /HTTP 404/.test(err.message)) return [];
+    throw err;
+  }
 }

@@ -10,6 +10,7 @@ import {
   fetchReport,
   fetchSites,
   fetchTrace,
+  fetchWorkerAlerts,
   pastedConnection,
   pathsSchema,
   verifyConnection,
@@ -310,6 +311,18 @@ test('the Worker tab explains setup, then shows OTLP spans and opens a trace', a
     ],
   );
   await assert.rejects(fetchTrace(connection, 'demo', 'cd'.repeat(16)), /HTTP 404/);
+  // The OTLP side: per-endpoint numbers and the stored trace.
+  assert.deepEqual(
+    worker.app?.endpoints.map((e) => [e.name, e.requests, e.errors]),
+    [['GET /orders', 1, 0]],
+  );
+  assert.equal(worker.app?.traces[0]?.traceId, traceId);
+  // Alerts: none yet on this Worker; a Worker from before alerts answers 404, read as none.
+  assert.deepEqual(await fetchWorkerAlerts(connection, 'demo'), []);
+  assert.deepEqual(
+    await fetchWorkerAlerts({ url: `${server.glassUrl}/missing`, key: 'dev-read-key' }, 'demo'),
+    [],
+  );
   assert.equal(workerDays(90), 7);
   assert.equal(workerDays(7), 7);
   assert.deepEqual(reportRoute('worker'), { page: 'report', view: 'worker' });

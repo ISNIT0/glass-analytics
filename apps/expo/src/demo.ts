@@ -10,6 +10,7 @@ import {
   type Site,
   type Trace,
   traceSchema,
+  type WorkerAlertItem,
   workerDays,
 } from './data.ts';
 
@@ -83,7 +84,93 @@ export function demoObservability(days: Period): Observability {
       },
     ],
     summary: `Worker demo-site: ${requests} requests, median 38ms, p99 610ms. ${errors} failed.`,
+    app: {
+      services: ['demo-api'],
+      requests: 2_180 * scale,
+      errors: 7 * scale,
+      errorRate: 7 / 2_180,
+      latency: { median: 42, p99: 880 },
+      endpoints: [
+        endpoint('PlansApi.list', 1_400 * scale, 0, 31, 240),
+        endpoint('SignupApi.create', 520 * scale, 7 * scale, 120, 880),
+        endpoint('AccountApi.me', 260 * scale, 0, 18, 95),
+      ],
+      traces: [
+        {
+          traceId: FAILED_TRACE,
+          name: 'SignupApi.create',
+          start: to - 300_000,
+          durationMs: 912,
+          spans: 5,
+          errors: 2,
+        },
+        {
+          traceId: 'd1c0ffee00000000000000000000cafe',
+          name: 'PlansApi.list',
+          start: to - 600_000,
+          durationMs: 1_210,
+          spans: 4,
+          errors: 0,
+        },
+      ],
+    },
   };
+}
+
+const FAILED_TRACE = 'd1c0ffee00000000000000000000beef';
+
+function endpoint(name: string, requests: number, errors: number, median: number, p99: number) {
+  return {
+    name,
+    service: 'demo-api',
+    requests,
+    errors,
+    errorRate: requests ? errors / requests : 0,
+    latency: { median, p99 },
+  };
+}
+
+export function demoWorkerAlerts(): WorkerAlertItem[] {
+  const now = Date.now();
+  const alert = (
+    a: Pick<WorkerAlertItem, 'id' | 'name' | 'watches' | 'state' | 'lastValue' | 'startedAt'> & {
+      metric: string;
+      severity: string;
+    },
+  ): WorkerAlertItem => ({
+    id: a.id,
+    name: a.name,
+    watches: a.watches,
+    state: a.state,
+    enabled: true,
+    lastValue: a.lastValue,
+    lastCheckedAt: now - 120_000,
+    startedAt: a.startedAt,
+    error: null,
+    spec: { metric: a.metric, severity: a.severity },
+  });
+  return [
+    alert({
+      id: 'w1',
+      name: 'Signup failing',
+      watches: 'SignupApi.create error rate above 1% over 15 min',
+      state: 'firing',
+      lastValue: 0.013,
+      startedAt: now - 1_500_000,
+      metric: 'error_rate',
+      severity: 'critical',
+    }),
+    alert({
+      id: 'w2',
+      name: 'Slow site',
+      watches: 'p99 latency above 1.5 s over 15 min',
+      state: 'ok',
+      lastValue: 610,
+      startedAt: null,
+      metric: 'p99_ms',
+      severity: 'warning',
+    }),
+  ];
 }
 
 export function demoTrace(traceId: string): Trace {
@@ -127,7 +214,15 @@ export function demoTrace(traceId: string): Trace {
         start: start + 18,
         durationMs: 140,
         status: failed ? 'error' : 'unset',
-        attributes: { 'db.statement': 'SELECT * FROM plans' },
+        attributes: {
+          'db.statement': 'SELECT * FROM plans',
+          ...(failed && {
+            'exception.type': 'DuplicateEmail',
+            'exception.message': 'A user with this email already exists',
+            'exception.stacktrace':
+              'DuplicateEmail: A user with this email already exists\n    at SignupApi.create (src/api/signup.ts:42:11)\n    at Effect.gen (src/api/signup.ts:31:3)',
+          }),
+        },
         depth: 1,
       },
       {
