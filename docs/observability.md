@@ -78,5 +78,5 @@ What's kept:
 
 Both are kept for 14 days (`GLASS_SPAN_RETENTION_DAYS`). The response's `app` holds the OTLP view
 (services, totals, top endpoints and stored traces). When a site has no Cloudflare Worker, the
-OTLP numbers are the site's numbers. Requests carry at most 5,000 spans. Protobuf isn't
+OTLP numbers are the site's numbers. Requests carry at most 5,000 spans, plain or gzipped. Protobuf isn't
 supported: the endpoint answers 415.

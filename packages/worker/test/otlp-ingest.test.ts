@@ -175,6 +175,27 @@ describe('OTLP ingest from a collector', () => {
     );
   });
 
+  it('accepts gzip, the OTLP default, and refuses other encodings', async () => {
+    const { t } = await setup();
+    const json = JSON.stringify(
+      batch([{ service: 'shop', spans: [{ trace: 70, span: 70, ms: 9 }] }]),
+    );
+    const gzipped = new Uint8Array(
+      await new Response(
+        new Blob([json]).stream().pipeThrough(new CompressionStream('gzip')),
+      ).arrayBuffer(),
+    );
+    const post = (body: Uint8Array | string, encoding: string) =>
+      t.call('POST', '/otlp/v1/traces', {
+        headers: { 'Content-Type': 'application/json', 'Content-Encoding': encoding },
+        body,
+      });
+    assert.equal((await post(gzipped, 'gzip')).status, 200);
+    assert.equal(t.db.sqlite.prepare('SELECT SUM(count) AS n FROM span_metrics').get()!.n, 1);
+    assert.equal((await post(json, 'zstd')).status, 415);
+    assert.equal((await post('not gzip', 'gzip')).status, 400);
+  });
+
   it('folds ids out of endpoint names', () => {
     assert.equal(endpointName('GET /orders/12345'), 'GET /orders/:id');
     assert.equal(endpointName('GET /u/0c7e5f0a-1b2c-4d5e-8f90-a1b2c3d4e5f6/x'), 'GET /u/:id/x');

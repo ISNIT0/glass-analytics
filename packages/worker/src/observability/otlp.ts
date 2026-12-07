@@ -189,6 +189,29 @@ async function headerProject(db: D1Database, header: string | null): Promise<str
   );
 }
 
+/** The request's JSON, gunzipped when the exporter compressed it (the OTLP default). */
+async function readBody(request: Request): Promise<unknown> {
+  const encoding = (request.headers.get('Content-Encoding') ?? 'identity').toLowerCase();
+  if (encoding !== 'identity' && encoding !== 'gzip')
+    throw new HttpError(
+      415,
+      `Content-Encoding ${encoding} is not supported`,
+      'Send gzip or no compression.',
+    );
+  const stream =
+    encoding === 'gzip' && request.body
+      ? request.body.pipeThrough(new DecompressionStream('gzip'))
+      : request.body;
+  const text = await new Response(stream).text().catch(() => {
+    throw new HttpError(400, 'The body could not be decompressed');
+  });
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new HttpError(400, 'The body is not JSON');
+  }
+}
+
 export interface OtlpIngest {
   accepted: number;
   rejected: number;
@@ -204,9 +227,7 @@ export async function handleOtlpTraces(request: Request, env: Env): Promise<Otlp
       'Only OTLP/HTTP with JSON encoding is supported',
       'Set OTEL_EXPORTER_OTLP_PROTOCOL=http/json, or encoding: json on a collector otlphttp exporter.',
     );
-  const body = await request.json().catch(() => {
-    throw new HttpError(400, 'The body is not JSON');
-  });
+  const body = await readBody(request);
   const resources = parseOtlp(body);
   const total = resources.reduce((n, r) => n + r.spans.length, 0);
   if (total > MAX_SPANS_PER_REQUEST)
