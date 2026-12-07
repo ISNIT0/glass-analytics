@@ -5,7 +5,7 @@ Pod::Spec.new do |s|
   s.author = 'Dataflare'
   s.homepage = 'https://dataflare.dev'
   s.license = 'MIT'
-  s.source = { :git => 'https://git.forgegraf.com/gmackie/glass-analytics.git' }
+  s.source = { :git => 'https://git.forgegraf.com/gmackie/dataflare.git' }
   s.platform = :ios, '16.4'
   s.static_framework = true
   s.source_files = '*.swift'

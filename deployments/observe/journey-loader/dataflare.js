@@ -1,5 +1,5 @@
 // Dataflare journey loader v2 for observe.gmac.io.
-// Canonical source: gmackie/glass-analytics deployments/observe/journey-loader/dataflare.js (DATFLR-9).
+// Canonical source: gmackie/dataflare deployments/observe/journey-loader/dataflare.js (DATFLR-9).
 // Copy this file to the app's public/dataflare.js and edit ONLY the CONFIG block.
 // Load it once from the root document: <script defer src="/dataflare.js" data-enabled="true"></script>
 //

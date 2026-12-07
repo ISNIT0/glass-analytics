@@ -1,7 +1,7 @@
 # This fork's packages
 
 Upstream publishes `dataflare-cli`, `dataflare-web` and `dataflare-node` to npm. This fork
-(gmackie/glass-analytics) never publishes those names. Its builds are
+(gmackie/dataflare, formerly gmackie/glass-analytics) never publishes those names. Its builds are
 `@gmacko/dataflare-cli`, `@gmacko/dataflare-web` and `@gmacko/dataflare-node` on the private
 ForgeGraph registry, `https://npm.forgegraf.com/` (DATFLR-27).
 
