@@ -318,17 +318,20 @@ function mergeInvocation(invocation: Span, root: Span): Span {
   };
 }
 
-/** Exported spans without an exported parent that started while the invocation ran, longest first. */
+/**
+ * Exported spans without an exported parent that overlap the invocation, longest first. Overlap,
+ * not containment: the Worker's top span can start before Cloudflare's wall-time window.
+ */
 function topSpansOf(invocation: Span, orphans: Span[]): Span[] {
   const end = invocation.start + invocation.durationMs;
   return orphans
-    .filter((s) => s.start >= invocation.start - 50 && s.start <= end)
+    .filter((s) => s.start <= end && s.start + s.durationMs >= invocation.start)
     .sort((a, b) => b.durationMs - a.durationMs);
 }
 
 /**
  * Join each invocation to its trace. Cloudflare doesn't export the Worker's own root span, so
- * the top spans have a parent that isn't there. The longest of those that started during the
+ * the top spans have a parent that isn't there. The longest of those that overlaps the
  * invocation becomes the root: it takes the invocation's name (its trigger, e.g. "GET /api"),
  * outcome, CPU time and wall time, and the other top spans hang under it. An invocation without
  * such a span stays as the root itself.

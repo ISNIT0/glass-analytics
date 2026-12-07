@@ -430,6 +430,18 @@ describe('worker observability', () => {
         $workers: { outcome: 'exception', wallTimeMs: 40 },
         $metadata: { id: 'i', type: 'cf-worker-event', trigger: 'POST /x' },
       },
+      // The Worker's own top span can begin before the invocation's wall-time window.
+      {
+        timestamp: 900,
+        $metadata: {
+          type: 'span',
+          spanId: 'early',
+          spanName: 'GET',
+          parentSpanId: 'gone',
+          startTime: 700,
+          endTime: 990,
+        },
+      },
       {
         timestamp: 5000,
         $metadata: {
@@ -448,6 +460,11 @@ describe('worker observability', () => {
         ['POST /x', null, 'error'],
         ['late', 'gone', 'unset'],
       ],
+    );
+    // 'early' (700–990) overlaps the invocation (960–1000) and became its root, over 700–1000.
+    assert.deepEqual(
+      alone.filter((s) => s.parentId === null).map((s) => [s.spanId, s.start, s.durationMs]),
+      [['early', 700, 300]],
     );
     const orphans = spansFrom([
       {
