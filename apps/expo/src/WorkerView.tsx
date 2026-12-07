@@ -2,8 +2,16 @@ import { isErrorOutcome } from '@dataflare/core/observability';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { type Connection, fetchTrace, type Observability, type Trace } from './data.ts';
-import { demoTrace } from './demo.ts';
+import {
+  type AppTelemetry,
+  type Connection,
+  fetchTrace,
+  fetchWorkerAlerts,
+  type Observability,
+  type Trace,
+  type WorkerAlertItem,
+} from './data.ts';
+import { demoTrace, demoWorkerAlerts } from './demo.ts';
 import { formatNumber, themedStyles, useTheme } from './styles.ts';
 import { Loading, Notice } from './ui.tsx';
 
@@ -45,7 +53,9 @@ function Header({ data }: { data: Observability }) {
   );
 }
 
-function Metrics({ data }: { data: Observability }) {
+type Totals = Pick<AppTelemetry, 'requests' | 'errors' | 'errorRate' | 'latency'>;
+
+function Metrics({ data }: { data: Totals }) {
   const { scheme, ui } = useTheme();
   const s = sheets[scheme];
   const metrics: [string, string, boolean?][] = [
@@ -91,7 +101,9 @@ function Waterfall({ trace }: { trace: Trace }) {
       {trace.spans.map((span) => {
         const left = Math.min(100, (100 * (span.start - trace.start)) / total);
         const width = Math.max(1, Math.min(100 - left, (100 * span.durationMs) / total));
-        const attributes = Object.entries(span.attributes).slice(0, 4);
+        const attributes = Object.entries(span.attributes)
+          .filter(([k]) => !HIDDEN_ATTRIBUTES.test(k))
+          .slice(0, 4);
         return (
           <View
             key={span.spanId}
@@ -114,6 +126,7 @@ function Waterfall({ trace }: { trace: Trace }) {
                 ]}
               />
             </View>
+            <Failure attributes={span.attributes} />
             {attributes.length ? (
               <Text style={s.attributes} numberOfLines={2}>
                 {attributes.map(([k, v]) => `${k}=${String(v)}`).join('  ')}
@@ -122,6 +135,35 @@ function Waterfall({ trace }: { trace: Trace }) {
           </View>
         );
       })}
+    </View>
+  );
+}
+
+/** Shown in the failure block or not at all: not repeated in the attribute line. */
+const HIDDEN_ATTRIBUTES = /^(exception\.|otel\.status_message$|span\.kind$)/;
+
+/** Why a span failed: the exception (Effect records its Cause here) or the status message. */
+function Failure({ attributes }: { attributes: Trace['spans'][number]['attributes'] }) {
+  const { scheme } = useTheme();
+  const s = sheets[scheme];
+  const type = attributes['exception.type'];
+  const message = attributes['exception.message'] ?? attributes['otel.status_message'];
+  const stack = attributes['exception.stacktrace'];
+  if (type === undefined && message === undefined) return null;
+  return (
+    <View
+      style={s.failure}
+      accessible
+      accessibilityLabel={`Failed: ${type ?? ''} ${message ?? ''}`}
+    >
+      <Text style={s.failureTitle} numberOfLines={3}>
+        {[type, message].filter((v) => v !== undefined).join(': ')}
+      </Text>
+      {stack !== undefined ? (
+        <Text style={s.stack} numberOfLines={6}>
+          {String(stack)}
+        </Text>
+      ) : null}
     </View>
   );
 }
@@ -150,18 +192,32 @@ function TraceDetail({
   return <Waterfall trace={trace.data} />;
 }
 
-function Traces({ data, connection }: { data: Observability; connection: Connection | null }) {
+function Traces({
+  traces,
+  project,
+  title,
+  connection,
+}: {
+  traces: Observability['traces'];
+  project: string;
+  title: string;
+  connection: Connection | null;
+}) {
   const { scheme, ui } = useTheme();
   const s = sheets[scheme];
   const [open, setOpen] = useState<string | null>(null);
-  if (!data.traces.length)
-    return <Notice title="No traces in this period">Requests show up here once traced.</Notice>;
+  if (!traces.length)
+    return (
+      <Notice title={`No ${title.toLowerCase()} in this period`}>
+        Requests show up here once traced.
+      </Notice>
+    );
   return (
     <View style={s.list}>
       <Text accessibilityRole="header" style={ui.heading}>
-        Recent traces
+        {title}
       </Text>
-      {data.traces.map((trace, index) => {
+      {traces.map((trace, index) => {
         const expanded = open === trace.traceId;
         return (
           <View key={trace.traceId} style={[s.item, index === 0 && s.first]}>
@@ -185,11 +241,139 @@ function Traces({ data, connection }: { data: Observability; connection: Connect
               </Text>
             </Pressable>
             {expanded ? (
-              <TraceDetail connection={connection} project={data.project} traceId={trace.traceId} />
+              <TraceDetail connection={connection} project={project} traceId={trace.traceId} />
             ) : null}
           </View>
         );
       })}
+    </View>
+  );
+}
+
+/** The busiest endpoints of the OTLP service: requests, error rate and p99. */
+function Endpoints({ endpoints }: { endpoints: AppTelemetry['endpoints'] }) {
+  const { scheme, ui } = useTheme();
+  const s = sheets[scheme];
+  if (!endpoints.length) return null;
+  return (
+    <View style={s.list}>
+      <Text accessibilityRole="header" style={ui.heading}>
+        Endpoints
+      </Text>
+      {endpoints.slice(0, 12).map((e, index) => (
+        <View
+          key={`${e.service}:${e.name}`}
+          style={[s.item, s.endpoint, index === 0 && s.first]}
+          accessible
+          accessibilityLabel={`${e.name}: ${e.requests} requests, ${percentage.format(e.errorRate)} failed, p99 ${ms(e.latency.p99)}`}
+        >
+          <View style={ui.fill}>
+            <Text style={s.traceName} numberOfLines={1} ellipsizeMode="middle">
+              {e.name}
+            </Text>
+            <Text style={[ui.caption, ui.numeric]}>
+              {formatNumber.format(e.requests)} requests · median {ms(e.latency.median)}
+            </Text>
+          </View>
+          <View style={s.endpointNumbers}>
+            <Text style={[s.endpointRate, ui.numeric, e.errors > 0 && s.bad]}>
+              {percentage.format(e.errorRate)}
+            </Text>
+            <Text style={[ui.caption, ui.numeric]}>p99 {ms(e.latency.p99)}</Text>
+          </View>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+/** The OTLP (e.g. Effect) side: its own totals, endpoints and stored traces. */
+function AppSection({
+  app,
+  project,
+  connection,
+}: {
+  app: AppTelemetry;
+  project: string;
+  connection: Connection | null;
+}) {
+  const { scheme, ui } = useTheme();
+  const s = sheets[scheme];
+  return (
+    <>
+      <View style={[ui.panel, s.header]}>
+        <View style={ui.row}>
+          <Text style={s.service} numberOfLines={1}>
+            {app.services.join(', ') || 'OTLP'}
+          </Text>
+          <Text style={s.chip}>Effect / OTLP</Text>
+        </View>
+        <Text style={ui.muted}>
+          Every request counts below; traces are kept for failures, slow requests and a sample.
+        </Text>
+      </View>
+      <Metrics data={app} />
+      <Endpoints endpoints={app.endpoints} />
+      <Traces traces={app.traces} project={project} title="Effect traces" connection={connection} />
+    </>
+  );
+}
+
+const ALERT_STATES = { firing: 'Firing', ok: 'OK', errored: 'Check failed' };
+
+/** The site's Worker alerts and their state (set them up through the API or MCP). */
+function Alerts({ project, connection }: { project: string; connection: Connection | null }) {
+  const { scheme, ui } = useTheme();
+  const s = sheets[scheme];
+  const alerts = useQuery({
+    queryKey: ['worker-alerts', project],
+    queryFn: ({ signal }) =>
+      connection ? fetchWorkerAlerts(connection, project, signal) : demoWorkerAlerts(),
+  });
+  if (alerts.isPending) return <Loading label="Loading alerts…" />;
+  if (alerts.isError)
+    return (
+      <Notice title="Couldn’t load alerts" retry={() => void alerts.refetch()}>
+        {alerts.error.message}
+      </Notice>
+    );
+  if (!alerts.data.length)
+    return (
+      <Notice title="No Worker alerts">
+        Add one with save_worker_alert or POST /api/worker-alerts, then route it to Alertmanager,
+        PagerDuty or a chat destination.
+      </Notice>
+    );
+  return (
+    <View style={s.list}>
+      <Text accessibilityRole="header" style={ui.heading}>
+        Alerts
+      </Text>
+      {alerts.data.map((a: WorkerAlertItem, index: number) => (
+        <View key={a.id} style={[s.item, s.endpoint, index === 0 && s.first]}>
+          <View style={ui.fill}>
+            <Text style={s.traceName} numberOfLines={1}>
+              {a.name}
+            </Text>
+            <Text style={ui.caption} numberOfLines={2}>
+              {a.watches}
+              {a.state === 'firing' && a.startedAt
+                ? ` · since ${clock.format(new Date(a.startedAt))}`
+                : ''}
+              {a.state === 'errored' && a.error ? ` · ${a.error}` : ''}
+            </Text>
+          </View>
+          <Text
+            style={[
+              s.chip,
+              (a.state === 'firing' || a.state === 'errored') && s.badChip,
+              !a.enabled && s.offChip,
+            ]}
+          >
+            {a.enabled ? ALERT_STATES[a.state] : 'Off'}
+          </Text>
+        </View>
+      ))}
     </View>
   );
 }
@@ -207,6 +391,18 @@ export function WorkerView({
       <>
         <Notice title="No Worker telemetry for this site">{data.setup}</Notice>
         {data.warning ? <Text style={ui.caption}>Cloudflare: {data.warning}</Text> : null}
+        <Alerts project={data.project} connection={connection} />
+      </>
+    );
+  // Without a Cloudflare Worker, the site's numbers are its OTLP numbers: show them once.
+  if (data.source === 'otlp' && data.app)
+    return (
+      <>
+        {data.warning ? (
+          <Notice title="Showing OTLP spans">Cloudflare didn’t answer: {data.warning}</Notice>
+        ) : null}
+        <AppSection app={data.app} project={data.project} connection={connection} />
+        <Alerts project={data.project} connection={connection} />
       </>
     );
   return (
@@ -217,7 +413,16 @@ export function WorkerView({
       ) : null}
       <Metrics data={data} />
       <Outcomes data={data} />
-      <Traces data={data} connection={connection} />
+      <Traces
+        traces={data.traces}
+        project={data.project}
+        title={data.source === 'cloudflare' ? 'Worker traces' : 'Recent traces'}
+        connection={connection}
+      />
+      {data.app ? (
+        <AppSection app={data.app} project={data.project} connection={connection} />
+      ) : null}
+      <Alerts project={data.project} connection={connection} />
     </>
   );
 }
@@ -284,6 +489,26 @@ const sheets = themedStyles((color) =>
     track: { height: 6, borderRadius: 3, backgroundColor: color.hairline, overflow: 'hidden' },
     bar: { height: 6, borderRadius: 3, backgroundColor: color.accent },
     errorBar: { backgroundColor: color.bad },
+    offChip: { color: color.muted, backgroundColor: color.surface2 },
+    endpoint: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      paddingHorizontal: 14,
+      paddingVertical: 10,
+    },
+    endpointNumbers: { alignItems: 'flex-end', gap: 2 },
+    endpointRate: { color: color.ink, fontSize: 15, fontWeight: '700' },
+    failure: {
+      gap: 3,
+      padding: 8,
+      borderRadius: 6,
+      borderLeftWidth: 3,
+      borderLeftColor: color.bad,
+      backgroundColor: color.surface,
+    },
+    failureTitle: { color: color.bad, fontSize: 12, fontWeight: '600' },
+    stack: { color: color.muted, fontSize: 10, fontFamily: 'Menlo' },
     attributes: { color: color.muted, fontSize: 11, fontFamily: 'Menlo' },
   }),
 );
