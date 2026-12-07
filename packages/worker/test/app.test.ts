@@ -1501,6 +1501,21 @@ describe('lake store', () => {
     }
   });
 
+  it('skips the stream for an empty write, which Pipelines rejects', async () => {
+    const { LakeStore } = await import('../src/stores/lake.ts');
+    const sent: unknown[][] = [];
+    const store = new LakeStore({
+      EVENTS_STREAM: {
+        send: async (rows: unknown[]) => {
+          if (rows.length === 0) throw new Error('CF_PIPELINE_INVALID_DATA');
+          sent.push(rows);
+        },
+      },
+    } as never);
+    await store.write([]);
+    assert.equal(sent.length, 0);
+  });
+
   it('reads the Basin SQL response format', async () => {
     const { normaliseRows } = await import('../src/stores/lake.ts');
     // Recorded from production Basin SQL (5 Nov 2026); request_id shortened.
