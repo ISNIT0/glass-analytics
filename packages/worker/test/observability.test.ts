@@ -243,27 +243,29 @@ describe('worker observability', () => {
     assert.equal(cf.calls.filter((c) => c.path.endsWith('/domains')).length, 1);
   });
 
-  it('opens a Cloudflare trace as a span tree under its invocation', async () => {
+  it('opens a Cloudflare trace with the invocation folded into its top span', async () => {
     const cf = cloudflare();
     restore = cf.restore;
     const t = await setup(CF_ENV);
     const r = await t.json<TraceResult>('GET', `/api/observability/traces/${TRACE}?project=shop`);
     assert.equal(r.source, 'cloudflare');
+    // Cloudflare doesn't export the Worker's root span: the top exported span (fetch) takes
+    // the invocation's trigger, outcome and CPU time, and the invocation's whole wall time.
     assert.deepEqual(
       r.spans.map((s) => [s.name, s.depth, s.status]),
       [
         ['GET /api/health', 0, 'ok'],
-        ['fetch', 1, 'unset'],
-        ['hyperdrive_query', 2, 'error'],
+        ['hyperdrive_query', 1, 'error'],
       ],
     );
     assert.deepEqual(r.spans[0]!.attributes, {
-      'cloudflare.outcome': 'ok',
+      'http.method': 'POST',
       'http.status_code': 200,
+      'url.full': 'https://otlp.example/v1/traces',
+      'cloudflare.outcome': 'ok',
       'cloudflare.cpu_ms': 109,
     });
-    assert.equal(r.spans[1]!.attributes['url.full'], 'https://otlp.example/v1/traces');
-    assert.equal(r.spans[2]!.attributes['db.statement'], 'select 1');
+    assert.equal(r.spans[1]!.attributes['db.statement'], 'select 1');
     assert.equal(r.durationMs, 2785);
   });
 
@@ -422,6 +424,31 @@ describe('worker observability', () => {
       p99: null,
       outcomes: [],
     });
+    const alone = spansFrom([
+      {
+        timestamp: 1000,
+        $workers: { outcome: 'exception', wallTimeMs: 40 },
+        $metadata: { id: 'i', type: 'cf-worker-event', trigger: 'POST /x' },
+      },
+      {
+        timestamp: 5000,
+        $metadata: {
+          type: 'span',
+          spanId: 'late',
+          spanName: 'late',
+          parentSpanId: 'gone',
+          startTime: 5000,
+          endTime: 5010,
+        },
+      },
+    ]);
+    assert.deepEqual(
+      alone.map((s) => [s.name, s.parentId, s.status]),
+      [
+        ['POST /x', null, 'error'],
+        ['late', 'gone', 'unset'],
+      ],
+    );
     const orphans = spansFrom([
       {
         timestamp: 10,
