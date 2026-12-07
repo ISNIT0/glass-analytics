@@ -1,3 +1,4 @@
+import { isErrorOutcome } from '@dataflare/core/observability';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
@@ -73,10 +74,7 @@ function Outcomes({ data }: { data: Observability }) {
   return (
     <View style={ui.row} accessibilityLabel="Requests by outcome">
       {data.outcomes.map((o) => (
-        <Text
-          key={o.outcome}
-          style={[s.chip, o.outcome !== 'ok' && o.outcome !== 'canceled' && s.badChip]}
-        >
+        <Text key={o.outcome} style={[s.chip, isErrorOutcome(o.outcome) && s.badChip]}>
           {o.outcome} {formatNumber.format(o.count)}
         </Text>
       ))}
