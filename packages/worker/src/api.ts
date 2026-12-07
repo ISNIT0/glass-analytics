@@ -294,6 +294,14 @@ export async function apiRouter(
         'PUT /api/alerts/:id': 'Change an alert (admin)',
         'DELETE /api/alerts/:id': 'Delete an alert (admin)',
         'POST /api/alerts/:id/check': 'Check an alert now, notifying on a change of state (admin)',
+        'GET /api/worker-alerts?project=':
+          "Alerts on a site's Worker or OTLP service health, with their state",
+        'GET /api/worker-alerts/:id': 'A Worker alert with its last week of checks',
+        'POST /api/worker-alerts':
+          'Create a Worker alert (admin): { name, metric, op, threshold, windowMinutes, source, endpoint?, severity, channels }',
+        'PUT /api/worker-alerts/:id': 'Change a Worker alert (admin)',
+        'DELETE /api/worker-alerts/:id': 'Delete a Worker alert (admin)',
+        'POST /api/worker-alerts/:id/check': 'Check a Worker alert now (admin)',
         'GET /api/annotations?from=&to=': 'Notes pinned to moments on time charts',
         'POST /api/annotations':
           'Pin a note: { "at": "2026-11-03", "text": "Launched v2" } (admin)',
@@ -709,6 +717,12 @@ export async function apiRouter(
   write('put', '/api/alerts/:id', (i) => service.saveAlert(i));
   write('delete', '/api/alerts/:id', (i) => service.deleteAlert(i));
   write('post', '/api/alerts/:id/check', (i) => service.checkAlertNow(i));
+  read('/api/worker-alerts', (i) => service.listWorkerAlerts(i));
+  read('/api/worker-alerts/:id', (i) => service.getWorkerAlert(i));
+  write('post', '/api/worker-alerts', (i) => service.saveWorkerAlert(i), 201);
+  write('put', '/api/worker-alerts/:id', (i) => service.saveWorkerAlert(i));
+  write('delete', '/api/worker-alerts/:id', (i) => service.deleteWorkerAlert(i));
+  write('post', '/api/worker-alerts/:id/check', (i) => service.checkWorkerAlertNow(i));
 
   r.put('/api/events/:name/role', async ({ url, params: p }) => {
     admin();

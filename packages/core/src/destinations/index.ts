@@ -6,6 +6,7 @@
 import { GA4, META_CAPI, TIKTOK } from './ads.ts';
 import { AMPLITUDE, MIXPANEL, POSTHOG } from './analytics.ts';
 import { CUSTOMERIO, HUBSPOT, LOOPS } from './crm.ts';
+import { ALERTMANAGER, PAGERDUTY } from './incidents.ts';
 import { DISCORD, MAKE, N8N, SLACK, TEAMS, WEBHOOK, ZAPIER } from './notifications.ts';
 import type { DestinationTemplate } from './types.ts';
 
@@ -15,6 +16,8 @@ export const TEMPLATES: Record<string, DestinationTemplate> = Object.fromEntries
     SLACK,
     DISCORD,
     TEAMS,
+    ALERTMANAGER,
+    PAGERDUTY,
     META_CAPI,
     GA4,
     TIKTOK,

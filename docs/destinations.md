@@ -8,13 +8,14 @@ Status: **alpha**. Everything here works and is tested, but settings, payloads a
 
 A destination sends matching events to another service as they arrive. Templates:
 
-| Kind              | Templates                                                   |
-| ----------------- | ----------------------------------------------------------- |
-| Chat and alerts   | Slack, Discord, Microsoft Teams                             |
-| Ad platforms      | Meta Conversions API, Google Analytics 4, TikTok Events API |
-| CRM and messaging | HubSpot, Customer.io, Loops                                 |
-| Product analytics | PostHog, Mixpanel, Amplitude                                |
-| Automation        | A webhook, Zapier, Make, n8n                                |
+| Kind              | Templates                                                      |
+| ----------------- | -------------------------------------------------------------- |
+| Chat and alerts   | Slack, Discord, Microsoft Teams                                |
+| Incidents         | Alertmanager, PagerDuty (alerts only, see [alerts](alerts.md)) |
+| Ad platforms      | Meta Conversions API, Google Analytics 4, TikTok Events API    |
+| CRM and messaging | HubSpot, Customer.io, Loops                                    |
+| Product analytics | PostHog, Mixpanel, Amplitude                                   |
+| Automation        | A webhook, Zapier, Make, n8n                                   |
 
 Each destination has:
 

@@ -740,8 +740,11 @@ export async function sendNotice(
   id: string,
   notice: Notice,
   fetcher: typeof fetch = deliveryFetch,
+  options: { only?: readonly string[] } = {},
 ): Promise<DeliveryOutcome> {
   const r = await row(env.DB, project, id);
+  // A refresh goes only to the templates that need one (Alertmanager re-posts while firing).
+  if (options.only && !options.only.includes(r.template)) return { ok: true, retryable: false };
   const render = NOTICE_RENDERERS[r.template];
   if (!render)
     return {
@@ -777,6 +780,34 @@ export async function sendNotice(
   return { ok: true, retryable: false };
 }
 
+/** Templates that take alerts, not events. */
+export const ALERT_ONLY_TEMPLATES = ['alertmanager', 'pagerduty'] as const;
+/** Templates told again on every check while an alert fires, so it doesn't time out. */
+export const REFRESHED_TEMPLATES = ['alertmanager'] as const;
+
+/** A test alert, sent firing and then resolved, for an incident tool. */
+async function testAlert(env: Env, project: string, id: string, fetcher?: typeof fetch) {
+  const now = Date.now();
+  const alert = {
+    key: `${project}:test:${id}`,
+    name: 'Dataflare test alert',
+    project,
+    severity: 'info' as const,
+    summary: `Test alert from Dataflare (${project}). It resolves right away.`,
+    startsAt: new Date(now).toISOString(),
+    endsAt: new Date(now + 5 * 60_000).toISOString(),
+    labels: { test: 'true' },
+  };
+  const notice = (status: 'firing' | 'resolved'): Notice => ({
+    kind: 'alert',
+    title: alert.name,
+    items: [],
+    alert: { ...alert, status },
+  });
+  const fired = await sendNotice(env, project, id, notice('firing'), fetcher);
+  return fired.ok ? sendNotice(env, project, id, notice('resolved'), fetcher) : fired;
+}
+
 /** Send a sample (or a given) event through a destination now, and report what happened. */
 export async function testDestination(
   env: Env,
@@ -790,6 +821,7 @@ export async function testDestination(
   const secrets = r.secrets ? await decryptJson<Record<string, unknown>>(key, r.secrets) : {};
   const match = parse<DestinationMatch>(r.match, {});
   const now = Date.now();
+  const alertOnly = (ALERT_ONLY_TEMPLATES as readonly string[]).includes(r.template);
   const sample: DeliveryEvent = {
     id: crypto.randomUUID(),
     event:
@@ -822,10 +854,12 @@ export async function testDestination(
     flags: {},
     ...event,
   };
-  const outcome = await deliver(
-    { v: 1, project, destination: id, event: sample },
-    { template: r.template, config: parse(r.config, {}), secrets },
-    fetcher,
-  );
+  const outcome = alertOnly
+    ? await testAlert(env, project, id, fetcher)
+    : await deliver(
+        { v: 1, project, destination: id, event: sample },
+        { template: r.template, config: parse(r.config, {}), secrets },
+        fetcher,
+      );
   return { ...outcome, event: sample };
 }
