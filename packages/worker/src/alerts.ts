@@ -18,7 +18,7 @@ import type { FunnelResult } from '@dataflare/core/insights/funnel';
 import type { TrendsResult } from '@dataflare/core/insights/trends';
 import { inQuietHours, isWeekend, nextRun, type Schedule } from '@dataflare/core/schedule';
 import { newId } from './dashboards.ts';
-import { sendNotice } from './destinations.ts';
+import { REFRESHED_TEMPLATES, sendNotice } from './destinations.ts';
 import type { D1Database } from './env.ts';
 import { HttpError } from './http.ts';
 import { type Channels, emailError, type ReportContext } from './reports.ts';
@@ -283,8 +283,27 @@ function alertNotice(
     ...(r.previous !== null ? { delta: `from ${readingText(r.previous, percent)}` } : {}),
     note: firing ? `Alert: ${condition}` : 'Back within the limit',
   }));
+  const now = Date.now();
+  const intro = firing
+    ? `${insight.name} is ${condition}.`
+    : `${insight.name} is no longer ${condition}.`;
   return {
     kind: 'alert',
+    alert: {
+      key: `${project}:alert:${a.id}`,
+      name: a.name,
+      project,
+      status: firing ? 'firing' : 'resolved',
+      severity: 'warning',
+      summary: intro,
+      description: items.map((i) => `${i.title}: ${i.value}`).join('\n'),
+      startsAt: new Date(now).toISOString(),
+      endsAt: new Date(
+        now + 2 * (FREQUENCY_MS[a.checks.schedule.frequency] ?? 86_400_000),
+      ).toISOString(),
+      labels: { insight: insight.key },
+      link: `${ctx.base}/app#/insights/${insight.key}?project=${encodeURIComponent(project)}`,
+    },
     title: firing ? `🔔 ${a.name}` : `✅ Resolved: ${a.name}`,
     intro: firing
       ? `${insight.name} is ${condition}.`
@@ -295,24 +314,34 @@ function alertNotice(
   };
 }
 
-async function notify(
-  ctx: ReportContext,
+/** How often an alert is checked, for how long Alertmanager should hold a firing alert. */
+const FREQUENCY_MS: Record<string, number> = {
+  hourly: 3_600_000,
+  daily: 86_400_000,
+  weekly: 7 * 86_400_000,
+  monthly: 31 * 86_400_000,
+};
+
+export async function notifyChannels(
+  ctx: Pick<ReportContext, 'env' | 'fetcher'>,
   project: string,
-  a: Alert,
+  channels: Channels,
   notice: Notice,
+  options: { refresh?: boolean } = {},
 ): Promise<string[]> {
   const errors: string[] = [];
-  for (const dest of a.channels.destinations ?? []) {
-    const outcome = await sendNotice(ctx.env, project, dest, notice, ctx.fetcher).catch(
+  const only = options.refresh ? REFRESHED_TEMPLATES : undefined;
+  for (const dest of channels.destinations ?? []) {
+    const outcome = await sendNotice(ctx.env, project, dest, notice, ctx.fetcher, { only }).catch(
       (err: unknown) => ({ ok: false, error: String(err) }),
     );
     if (!outcome.ok) errors.push(`${dest}: ${'error' in outcome ? outcome.error : 'failed'}`);
   }
   const email = ctx.env.EMAIL;
   const from = ctx.env.GLASS_EMAIL_FROM;
-  if (email && from && a.channels.emails?.length)
+  if (!options.refresh && email && from && channels.emails?.length)
     await email
-      .send(noticeEmail(notice, { from, to: a.channels.emails }))
+      .send(noticeEmail(notice, { from, to: channels.emails }))
       .catch((err: unknown) => errors.push(emailError(err)));
   return errors;
 }
@@ -358,14 +387,17 @@ export async function checkAlert(ctx: ReportContext, project: string, a: Alert, 
     const { insight, evaluation } = await evaluate(ctx, project, a);
     const { state, tell } = transition(a.state, evaluation.breaches.length > 0);
     await record(db, project, a, evaluation, null, now);
-    const errors = tell
-      ? await notify(
-          ctx,
-          project,
-          a,
-          alertNotice(ctx, project, a, insight, evaluation, tell === 'firing'),
-        )
-      : [];
+    // A change of state goes everywhere; a check that's still firing refreshes Alertmanager.
+    const errors =
+      tell || state === 'firing'
+        ? await notifyChannels(
+            ctx,
+            project,
+            a.channels,
+            alertNotice(ctx, project, a, insight, evaluation, state === 'firing'),
+            { refresh: !tell },
+          )
+        : [];
     await db
       .prepare(
         'UPDATE alerts SET state = ?, last_value = ?, last_checked_at = ?, error = ? WHERE project = ? AND id = ?',

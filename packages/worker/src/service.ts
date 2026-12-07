@@ -116,6 +116,7 @@ import {
   deleteAlert,
   getAlert,
   listAlerts,
+  notifyChannels,
   saveAlert,
 } from './alerts.ts';
 import {
@@ -133,6 +134,7 @@ import {
   ensureStarterDashboards,
   getDashboard,
   listDashboards,
+  newId,
   removeTile,
   reorderTiles,
   saveDashboard,
@@ -195,7 +197,7 @@ import {
   uploadSourcemap,
 } from './issues.ts';
 import { fetchLatestVersion } from './latest.ts';
-import { siteObservability, siteTrace } from './observability/index.ts';
+import { siteHealth, siteObservability, siteTrace } from './observability/index.ts';
 import {
   createProject,
   getProject,
@@ -242,6 +244,23 @@ import {
   listTransformations,
   saveTransformation,
 } from './transformations.ts';
+import {
+  breached,
+  deleteWorkerAlert,
+  describeWorkerAlert,
+  dueWorkerAlerts,
+  getWorkerAlert,
+  listWorkerAlerts,
+  type Reading,
+  recordWorkerCheck,
+  saveWorkerAlert,
+  WORKER_METRICS,
+  type WorkerAlert,
+  type WorkerMetric,
+  workerAlertHistory,
+  workerAlertNotice,
+  workerTransition,
+} from './worker-alerts.ts';
 
 const project = z.string().optional();
 /** Most people a static cohort can hold. */
@@ -485,6 +504,54 @@ const BOARD_INPUTS = {
   }),
   deleteAlert: z.object({ project, id: z.string() }),
   checkAlertNow: z.object({ project, id: z.string() }),
+  saveWorkerAlert: z.object({
+    project,
+    id: z.string().optional().describe('Update this Worker alert; omit to create one.'),
+    name: z.string().min(1).max(120),
+    metric: z
+      .enum(WORKER_METRICS)
+      .describe(
+        'error_rate (failed / all requests), p99_ms or median_ms (latency), requests or errors (counts in the window).',
+      ),
+    op: z.enum(['above', 'below']).default('above'),
+    threshold: z
+      .number()
+      .min(0)
+      .describe('error_rate as a fraction (0.02 is 2%); latencies in ms; counts as numbers.'),
+    windowMinutes: z
+      .number()
+      .int()
+      .min(5)
+      .max(1440)
+      .default(15)
+      .describe('Minutes of data each check reads, ending now. Checks run every 5 minutes.'),
+    source: z
+      .enum(['auto', 'cloudflare', 'otlp'])
+      .default('auto')
+      .describe(
+        'auto: the Cloudflare Worker serving the site, else its OTLP (e.g. Effect) service.',
+      ),
+    endpoint: z
+      .string()
+      .min(1)
+      .max(120)
+      .optional()
+      .describe(
+        'One OTLP endpoint (a name from worker_health app.endpoints), instead of the whole service.',
+      ),
+    minRequests: z
+      .number()
+      .int()
+      .min(0)
+      .max(1_000_000)
+      .default(20)
+      .describe('Rates and latencies only count with at least this many requests in the window.'),
+    severity: z.enum(['critical', 'error', 'warning', 'info']).default('error'),
+    channels: channelsInput,
+    enabled: z.boolean().optional(),
+  }),
+  listWorkerAlerts: z.object({ project }),
+  workerAlert: z.object({ project, id: z.string() }),
   capabilities: z.object({ project }),
 };
 
@@ -2060,18 +2127,18 @@ GROUP BY event ORDER BY cur DESC, event ASC LIMIT 50`;
   }
 
   /** The site's domains and range, for observability and trace. */
-  private async observabilityScope(spec: {
-    project?: string;
-    from?: string | number;
-    to?: string | number;
-    service?: string;
-  }) {
+  private async observabilityScope(
+    spec: {
+      project?: string;
+      from?: string | number;
+      to?: string | number;
+      service?: string;
+    },
+    options: { hosts?: boolean } = {},
+  ) {
     const ctx = await this.context(spec.project);
     const range = resolveRange(spec.from ?? '-24h', spec.to);
-    const observed = await siteHosts([ctx.project], range.to - 30 * DAY_MS, range.to, ctx);
-    const hosts = observed.get(ctx.project)?.length
-      ? observed.get(ctx.project)!
-      : originHosts((await getProject(this.env.DB, ctx.project))?.allowedOrigins ?? []);
+    const hosts = options.hosts === false ? [] : await this.siteDomains(ctx);
     return {
       env: this.env,
       project: ctx.project,
@@ -2080,6 +2147,182 @@ GROUP BY event ORDER BY cur DESC, event ASC LIMIT 50`;
       to: range.to,
       service: spec.service ?? ctx.settings.worker,
     };
+  }
+
+  /** The site's domains: pageview hosts over the last 30 days, else its allowed origins. */
+  private async siteDomains(ctx: QueryContext) {
+    const now = Date.now();
+    const observed = await siteHosts([ctx.project], now - 30 * DAY_MS, now, ctx);
+    return observed.get(ctx.project)?.length
+      ? observed.get(ctx.project)!
+      : originHosts((await getProject(this.env.DB, ctx.project))?.allowedOrigins ?? []);
+  }
+
+  /** Worker alerts of a site, with what each watches. */
+  async listWorkerAlerts(input: unknown) {
+    const spec = inputs.listWorkerAlerts.parse(input);
+    const ctx = await this.context(spec.project);
+    const alerts = await listWorkerAlerts(this.env.DB, ctx.project);
+    const firing = alerts.filter((a) => a.state === 'firing').map((a) => a.name);
+    return {
+      project: ctx.project,
+      alerts: alerts.map((a) => ({ ...a, watches: describeWorkerAlert(a.spec) })),
+      summary: `${alerts.length} Worker alerts${firing.length ? `; firing: ${firing.join(', ')}` : ', none firing'}.`,
+    };
+  }
+
+  /** One Worker alert with its last week of checks. */
+  async getWorkerAlert(input: unknown) {
+    const spec = inputs.workerAlert.parse(input);
+    const ctx = await this.context(spec.project);
+    const a = await getWorkerAlert(this.env.DB, ctx.project, spec.id);
+    const history = await workerAlertHistory(
+      this.env.DB,
+      ctx.project,
+      a.id,
+      Date.now() - 7 * DAY_MS,
+    );
+    return { project: ctx.project, ...a, watches: describeWorkerAlert(a.spec), history };
+  }
+
+  async saveWorkerAlert(input: unknown) {
+    const spec = inputs.saveWorkerAlert.parse(input);
+    const ctx = await this.context(spec.project);
+    const channels = spec.channels;
+    const count = (channels.destinations?.length ?? 0) + (channels.emails?.length ?? 0);
+    if (count === 0 || count > 5)
+      throw new HttpError(
+        400,
+        'A Worker alert goes to 1 to 5 channels.',
+        'Pass channels.destinations (list_destinations) or channels.emails.',
+      );
+    if (channels.emails?.length && !this.env.EMAIL)
+      throw new HttpError(
+        400,
+        'Email is not set up on this Worker.',
+        'Use a destination such as Alertmanager, PagerDuty or Slack.',
+      );
+    const existing = spec.id ? await getWorkerAlert(this.env.DB, ctx.project, spec.id) : null;
+    const id = spec.id ?? newId('w');
+    await saveWorkerAlert(
+      this.env.DB,
+      ctx.project,
+      {
+        id,
+        name: spec.name,
+        spec: {
+          metric: spec.metric,
+          op: spec.op,
+          threshold: spec.threshold,
+          windowMinutes: spec.windowMinutes,
+          source: spec.source,
+          ...(spec.endpoint && { endpoint: spec.endpoint }),
+          minRequests: spec.minRequests,
+          severity: spec.severity,
+        },
+        channels,
+        enabled: spec.enabled ?? true,
+      },
+      existing,
+      Date.now(),
+    );
+    return this.getWorkerAlert({ project: ctx.project, id });
+  }
+
+  async deleteWorkerAlert(input: unknown) {
+    const spec = inputs.workerAlert.parse(input);
+    const ctx = await this.context(spec.project);
+    await deleteWorkerAlert(this.env.DB, ctx.project, spec.id);
+    return { project: ctx.project, summary: 'Deleted the Worker alert.' };
+  }
+
+  /** Check a Worker alert now, notifying on a change of state. */
+  async checkWorkerAlertNow(input: unknown, fetcher?: typeof fetch) {
+    const spec = inputs.workerAlert.parse(input);
+    const ctx = await this.context(spec.project);
+    const a = await getWorkerAlert(this.env.DB, ctx.project, spec.id);
+    return {
+      project: ctx.project,
+      ...(await this.checkWorkerAlert(ctx.project, a, Date.now(), fetcher)),
+    };
+  }
+
+  /** The cron's Worker alert work: up to ten due checks. */
+  async runWorkerAlerts(now: number, fetcher?: typeof fetch): Promise<number> {
+    const due = await dueWorkerAlerts(this.env.DB, now, 10);
+    for (const { project, alert } of due) await this.checkWorkerAlert(project, alert, now, fetcher);
+    return due.length;
+  }
+
+  private async workerReading(project: string, a: WorkerAlert, now: number): Promise<Reading> {
+    const otlpOnly = Boolean(a.spec.endpoint) || a.spec.source === 'otlp';
+    const scope = await this.observabilityScope(
+      { project, from: now - a.spec.windowMinutes * 60_000, to: now },
+      { hosts: !otlpOnly },
+    );
+    const h = await siteHealth(scope, { source: a.spec.source, endpoint: a.spec.endpoint });
+    const values: Record<WorkerMetric, number | null> = {
+      error_rate: h.requests ? h.errors / h.requests : null,
+      p99_ms: h.p99,
+      median_ms: h.median,
+      requests: h.requests,
+      errors: h.errors,
+    };
+    return {
+      value: values[a.spec.metric],
+      requests: h.requests,
+      service: h.service,
+      source: h.source,
+    };
+  }
+
+  private async checkWorkerAlert(
+    project: string,
+    a: WorkerAlert,
+    now: number,
+    fetcher?: typeof fetch,
+  ) {
+    const db = this.env.DB;
+    let reading: Reading;
+    try {
+      reading = await this.workerReading(project, a, now);
+    } catch (err) {
+      const error = (err instanceof Error ? err.message : String(err)).slice(0, 500);
+      await recordWorkerCheck(
+        db,
+        project,
+        a,
+        { state: 'errored', reading: null, fired: false, error },
+        now,
+      );
+      return { state: 'errored' as const, reading: null, notified: null, errors: [error] };
+    }
+    const firing = breached(a.spec, reading);
+    const { state, tell } = workerTransition(a.state === 'firing' ? 'firing' : 'ok', firing);
+    const startedAt = state === 'firing' ? (a.state === 'firing' ? a.startedAt : now) : a.startedAt;
+    const link = this.link('reports', { project });
+    const errors = tell
+      ? await notifyChannels(
+          { env: this.env, fetcher: fetcher ?? this.reportRunner().fetcher },
+          project,
+          a.channels,
+          workerAlertNotice(project, { ...a, startedAt }, reading, state === 'firing', now, link),
+          { refresh: tell === 'refresh' },
+        )
+      : [];
+    await recordWorkerCheck(
+      db,
+      project,
+      a,
+      {
+        state,
+        reading,
+        fired: firing,
+        error: errors.length ? errors.join('; ').slice(0, 500) : null,
+      },
+      now,
+    );
+    return { state, reading, notified: tell, errors };
   }
 
   /**

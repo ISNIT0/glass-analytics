@@ -969,6 +969,41 @@ const ALL_TOOLS: ToolDefinition[] = [
     run: (s, a) => s.getAlert(a),
   },
   {
+    name: 'save_worker_alert',
+    title: 'Create or change a Worker alert',
+    description:
+      'Alert on the health of the service behind a site, checked every 5 minutes over a sliding window: { name, metric: "error_rate" | "p99_ms" | "median_ms" | "requests" | "errors", op: "above" | "below", threshold, windowMinutes, source: "auto" | "cloudflare" | "otlp", endpoint?, severity, channels }. error_rate is a fraction (0.02 = 2%). It notifies when it starts firing and when it resolves; Alertmanager destinations are re-posted while it fires and PagerDuty gets trigger/resolve with one dedup key. Find endpoint names in worker_health app.endpoints.',
+    input: inputs.saveWorkerAlert,
+    scope: 'admin',
+    run: (s, a) => s.saveWorkerAlert(a),
+  },
+  {
+    name: 'list_worker_alerts',
+    title: 'List Worker alerts',
+    description:
+      "A site's Worker alerts: what each watches, its state (ok, firing, errored), last value and when it was checked.",
+    input: inputs.listWorkerAlerts,
+    scope: 'read',
+    run: (s, a) => s.listWorkerAlerts(a),
+  },
+  {
+    name: 'check_worker_alert',
+    title: 'Check a Worker alert now',
+    description:
+      'Check a Worker alert now and notify its channels if its state changes (or refresh Alertmanager while it fires). Returns the reading.',
+    input: inputs.workerAlert,
+    scope: 'admin',
+    run: (s, a) => s.checkWorkerAlertNow(a),
+  },
+  {
+    name: 'delete_worker_alert',
+    title: 'Delete a Worker alert',
+    description: 'Delete a Worker alert and its history.',
+    input: inputs.workerAlert,
+    scope: 'admin',
+    run: (s, a) => s.deleteWorkerAlert(a),
+  },
+  {
     name: 'save_alert',
     title: 'Create or change an alert',
     description:

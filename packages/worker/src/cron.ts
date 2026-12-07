@@ -72,6 +72,11 @@ export const FREQUENT_TASKS: { name: string; run: FrequentTask }[] = [
     name: 'reports',
     run: async (env, store, now) => runReports(serviceFor(env, store).reportRunner(), now),
   },
+  // Worker alerts: up to ten due checks, every tick.
+  {
+    name: 'workerAlerts',
+    run: async (env, store, now) => serviceFor(env, store).runWorkerAlerts(now),
+  },
   // Alerts: up to ten due checks.
   {
     name: 'alerts',

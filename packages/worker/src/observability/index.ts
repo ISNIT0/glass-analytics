@@ -5,6 +5,8 @@
 
 import {
   type AppTelemetry,
+  HISTOGRAM_SIZE,
+  histogramQuantile,
   type ObservabilityResult,
   observabilitySummary,
   placeSpans,
@@ -15,7 +17,7 @@ import { iso } from '@dataflare/core/time';
 import type { Env } from '../env.ts';
 import { HttpError } from '../http.ts';
 import { CLOUDFLARE_RETENTION_MS, CloudflareTelemetry, type WorkerRef } from './cloudflare.ts';
-import { appTelemetry, otlpTrace } from './otlp.ts';
+import { appTelemetry, otlpEndpoints, otlpTrace } from './otlp.ts';
 
 const OBSERVABILITY_SETUP =
   "Cloudflare: set CF_OBSERVABILITY_TOKEN (Workers Observability Write, Workers Scripts Read) and CF_OBSERVABILITY_ACCOUNTS on this Worker, and turn on observability traces in the site Worker's wrangler config. Anything else: send OTLP/HTTP JSON traces to <this Worker>/otlp/v1/traces with the server key; spans go to the project named by X-Dataflare-Project, the dataflare.project resource attribute, the project's services setting, or a service.name equal to the project id.";
@@ -152,4 +154,55 @@ export async function siteTrace(scope: Scope & { traceId: string }): Promise<Tra
     `No trace ${scope.traceId} for ${scope.project}`,
     'Traces expire: Cloudflare keeps a week, OTLP spans GLASS_SPAN_RETENTION_DAYS (14). List current ones with GET /api/observability.',
   );
+}
+
+export interface HealthReading {
+  requests: number;
+  errors: number;
+  median: number | null;
+  p99: number | null;
+  service: string | null;
+  source: 'cloudflare' | 'otlp' | null;
+}
+
+/** OTLP request totals over the scope, for the whole service or one endpoint. */
+async function otlpReading(scope: Scope, endpoint?: string): Promise<HealthReading> {
+  const rows = await otlpEndpoints(scope.env.DB, scope.project, scope.from, scope.to, endpoint);
+  const histogram = new Array<number>(HISTOGRAM_SIZE).fill(0);
+  for (const r of rows) r.histogram.forEach((n, i) => (histogram[i]! += n));
+  return {
+    requests: rows.reduce((n, r) => n + r.requests, 0),
+    errors: rows.reduce((n, r) => n + r.errors, 0),
+    median: histogramQuantile(histogram, 0.5),
+    p99: histogramQuantile(histogram, 0.99),
+    service: [...new Set(rows.map((r) => r.service))].join(', ') || null,
+    source: rows.length ? 'otlp' : null,
+  };
+}
+
+/**
+ * Request totals and latency for an alert: one endpoint or the OTLP service when asked, else the
+ * Cloudflare Worker serving the site (falling back to OTLP under `auto` when there is none).
+ * No traces are read.
+ */
+export async function siteHealth(
+  scope: Scope,
+  options: { source: 'auto' | 'cloudflare' | 'otlp'; endpoint?: string },
+): Promise<HealthReading> {
+  if (options.endpoint || options.source === 'otlp') return otlpReading(scope, options.endpoint);
+  const cf = CloudflareTelemetry.fromEnv(scope.env);
+  const worker = await cloudflareWorker(cf, scope);
+  if (cf && worker) {
+    const health = await cf.health(worker, scope.from, scope.to);
+    return { ...health, service: worker.service, source: 'cloudflare' };
+  }
+  if (options.source === 'cloudflare')
+    throw new HttpError(
+      400,
+      cf ? `No Cloudflare Worker serves ${scope.project}` : 'Cloudflare access is not set up',
+      cf
+        ? "Set the project's worker setting to its script name."
+        : 'Set CF_OBSERVABILITY_TOKEN and CF_OBSERVABILITY_ACCOUNTS.',
+    );
+  return otlpReading(scope);
 }

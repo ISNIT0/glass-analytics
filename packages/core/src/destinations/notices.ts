@@ -5,6 +5,7 @@
  * with a value, a change, a chart image and a link.
  */
 
+import { alertmanagerRequest, pagerdutyRequest } from './incidents.ts';
 import type { DeliveryRequest } from './types.ts';
 
 export interface NoticeItem {
@@ -20,8 +21,30 @@ export interface NoticeItem {
   link?: string;
 }
 
+/** What incident tools (Alertmanager, PagerDuty) need about an alert. */
+export interface NoticeAlert {
+  /** Stable per alert: Alertmanager's dataflare_alert label and PagerDuty's dedup key. */
+  key: string;
+  name: string;
+  project: string;
+  status: 'firing' | 'resolved';
+  severity: 'critical' | 'error' | 'warning' | 'info';
+  /** One line, e.g. "shop error rate 4.2% is above 2%". */
+  summary: string;
+  description?: string;
+  /** When it started firing (ISO). */
+  startsAt: string;
+  /** While firing: when Alertmanager may consider it over unless re-posted (ISO). */
+  endsAt?: string;
+  /** Extra labels: metric, service, endpoint… */
+  labels: Record<string, string>;
+  link?: string;
+}
+
 export interface Notice {
   kind: 'report' | 'alert';
+  /** Set on alerts: lets incident tools track the alert across checks. */
+  alert?: NoticeAlert;
   title: string;
   intro?: string;
   items: NoticeItem[];
@@ -218,6 +241,9 @@ export const NOTICE_RENDERERS: Record<
   discord: (n, c) => discordNotice(n, String(c.url ?? '')),
   teams: (n, c) => teamsNotice(n, String(c.url ?? '')),
   webhook: webhookNotice,
+  // Incident tools take alerts only; reports produce no request.
+  alertmanager: (n, c) => (n.alert ? [alertmanagerRequest(n.alert, c)] : []),
+  pagerduty: (n, c) => (n.alert ? [pagerdutyRequest(n.alert, c)] : []),
   zapier: webhookNotice,
   make: webhookNotice,
   n8n: webhookNotice,

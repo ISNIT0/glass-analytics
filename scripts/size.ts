@@ -42,7 +42,8 @@ const BUDGETS: Record<string, number> = {
   // Report readiness, date-scoped events and the embedded dashboard add about 1.8 KB.
   // Worker observability: the Cloudflare telemetry client and OTLP ingest add about 6.7 KB.
   // Effect traces: collector routing, per-endpoint metrics and sampling add about 2.3 KB.
-  'packages/worker/dist/worker.js': 692,
+  // Worker alerts with Alertmanager and PagerDuty delivery add about 6.4 KB.
+  'packages/worker/dist/worker.js': 698,
   'packages/cli/dist/glass.js': 42, // import, sourcemaps and stripe commands
 };
 
