@@ -78,7 +78,7 @@ export interface TraceResult {
 }
 
 /** Outcomes that are not a failure of the Worker: success, and clients that went away. */
-const HEALTHY_OUTCOMES = new Set(['ok', 'canceled', 'unknown']);
+const HEALTHY_OUTCOMES = new Set(['ok', 'canceled', 'responseStreamDisconnected', 'unknown']);
 
 export function isErrorOutcome(outcome: string): boolean {
   return !HEALTHY_OUTCOMES.has(outcome);

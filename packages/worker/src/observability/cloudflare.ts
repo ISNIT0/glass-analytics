@@ -187,6 +187,7 @@ interface CloudflareTrace {
   traceStartMs: number;
   traceDurationMs: number;
   spans: number;
+  services?: string[];
   errors?: unknown[];
 }
 
@@ -210,7 +211,10 @@ export function healthFrom(calculations: Calculation[]): WorkerHealth {
 function traceFrom(t: CloudflareTrace): TraceSummary {
   return {
     traceId: t.traceId,
-    name: t.rootTransactionName || t.rootSpanName || 'trace',
+    name:
+      t.rootTransactionName ||
+      t.rootSpanName ||
+      (t.services?.[0] ? `${t.services[0]} trace` : 'trace'),
     start: t.traceStartMs,
     durationMs: t.traceDurationMs,
     spans: t.spans,
@@ -297,16 +301,52 @@ export function spansFrom(events: Fields[]): Span[] {
   return adoptOrphans(spans);
 }
 
-/** Spans whose parent wasn't exported hang under the invocation that contains them. */
+const isInvocation = (span: Span) => span.spanId.startsWith('invocation-');
+
+/** The invocation merged into the top exported span it covers: that span's id, with its name and wall time. */
+function mergeInvocation(invocation: Span, root: Span): Span {
+  const start = Math.min(root.start, invocation.start);
+  const end = Math.max(root.start + root.durationMs, invocation.start + invocation.durationMs);
+  return {
+    ...root,
+    parentId: null,
+    name: invocation.name,
+    start,
+    durationMs: end - start,
+    status: root.status === 'unset' ? invocation.status : root.status,
+    attributes: { ...root.attributes, ...invocation.attributes },
+  };
+}
+
+/** Exported spans without an exported parent that started while the invocation ran, longest first. */
+function topSpansOf(invocation: Span, orphans: Span[]): Span[] {
+  const end = invocation.start + invocation.durationMs;
+  return orphans
+    .filter((s) => s.start >= invocation.start - 50 && s.start <= end)
+    .sort((a, b) => b.durationMs - a.durationMs);
+}
+
+/**
+ * Join each invocation to its trace. Cloudflare doesn't export the Worker's own root span, so
+ * the top spans have a parent that isn't there. The longest of those that started during the
+ * invocation becomes the root: it takes the invocation's name (its trigger, e.g. "GET /api"),
+ * outcome, CPU time and wall time, and the other top spans hang under it. An invocation without
+ * such a span stays as the root itself.
+ */
 function adoptOrphans(spans: Span[]): Span[] {
   const ids = new Set(spans.map((s) => s.spanId));
-  const roots = spans.filter((s) => s.spanId.startsWith('invocation-'));
-  if (roots.length === 0) return spans;
-  return spans.map((span) => {
-    if (span.spanId.startsWith('invocation-') || (span.parentId && ids.has(span.parentId)))
-      return span;
-    const root =
-      roots.find((r) => span.start >= r.start && span.start <= r.start + r.durationMs) ?? roots[0]!;
-    return { ...span, parentId: root.spanId };
-  });
+  let orphans = spans.filter((s) => !isInvocation(s) && !(s.parentId && ids.has(s.parentId)));
+  /** Span id -> its replacement: a merged root, or a top span re-parented under one. */
+  const replaced = new Map<string, Span | null>();
+  for (const invocation of spans.filter(isInvocation)) {
+    const [root, ...others] = topSpansOf(invocation, orphans);
+    if (!root) continue;
+    replaced.set(invocation.spanId, null);
+    replaced.set(root.spanId, mergeInvocation(invocation, root));
+    for (const other of others) replaced.set(other.spanId, { ...other, parentId: root.spanId });
+    orphans = orphans.filter((s) => s !== root && !others.includes(s));
+  }
+  return spans
+    .map((span) => (replaced.has(span.spanId) ? replaced.get(span.spanId)! : span))
+    .filter((span): span is Span => span !== null);
 }
