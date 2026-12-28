@@ -75,6 +75,16 @@ class Statement implements D1PreparedStatement {
   }
 }
 
+/**
+ * Apply D1's limits that SQLite's defaults are looser than: D1 rejects a compound SELECT of
+ * more than 5 terms (SQLite allows 500). Node 24 can set this; older Node has no `limits` and
+ * runs without it.
+ */
+function useD1Limits(db: DatabaseSync): void {
+  const limits = (db as unknown as { limits?: { compoundSelect: number } }).limits;
+  if (limits) limits.compoundSelect = 5;
+}
+
 /** D1 over node:sqlite, with the Dataflare migrations applied. */
 export class SqliteD1 implements D1Database {
   readonly sqlite: DatabaseSync;
@@ -82,6 +92,7 @@ export class SqliteD1 implements D1Database {
   constructor(path = ':memory:') {
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
     this.sqlite = new DatabaseSync(path);
+    useD1Limits(this.sqlite);
     for (const file of readdirSync(MIGRATIONS)
       .filter((f) => f.endsWith('.sql'))
       .sort()) {

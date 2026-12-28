@@ -389,6 +389,101 @@ describe('web overview', () => {
     assert.equal(r.vitals.LCP!.p75, 2500);
     assert.match(r.summary, /2 visitors \(\+100\.0% vs previous period\)/);
   });
+
+  it('takes entry, exit and sources from the first and last pageview, smallest value on ties', async () => {
+    const db = createDb();
+    const t = NOW - DAY;
+    // A deterministic mix: several sessions per visitor, pageviews at the same instant, and
+    // sources that change after the first page, so ties and edges all get exercised.
+    const paths = ['/', '/a', '/b', '/c'];
+    const sources = ['', 'news', 'mail'];
+    const rows: Parameters<typeof insert>[1] = [];
+    let x = 7;
+    const next = (n: number) => {
+      x = (x * 1103515245 + 12345) % 2147483648;
+      return x % n;
+    };
+    for (let s = 0; s < 60; s++) {
+      const views = 1 + next(4);
+      for (let v = 0; v < views; v++) {
+        rows.push({
+          distinct_id: `v${s % 23}`,
+          session_id: `s${s}`,
+          path: paths[next(paths.length)],
+          referrer_host: sources[next(sources.length)],
+          utm_source: sources[next(sources.length)],
+          utm_campaign: sources[next(sources.length)],
+          ts_ms: t + s * 600_000 + next(3) * 1000,
+        });
+      }
+    }
+    insert(db, rows);
+    const r = await runWeb({ from: '-7d', compare: false }, context(db));
+
+    // The same tables computed by hand.
+    const expected = (
+      column: 'path' | 'referrer_host' | 'utm_source' | 'utm_campaign',
+      last: boolean,
+      empty: string,
+    ) => {
+      const bySession = new Map<string, typeof rows>();
+      for (const row of rows)
+        bySession.set(row.session_id!, [...(bySession.get(row.session_id!) ?? []), row]);
+      const pairs = new Map<string, Set<string>>();
+      const sessions = new Map<string, number>();
+      for (const views of bySession.values()) {
+        const edgeTs = (last ? Math.max : Math.min)(...views.map((v) => v.ts_ms!));
+        const atEdge = views.filter((v) => v.ts_ms === edgeTs);
+        const value = atEdge.map((v) => v[column] || empty).sort()[0]!;
+        const visitor = atEdge.map((v) => v.distinct_id!).sort()[0]!;
+        pairs.set(value, (pairs.get(value) ?? new Set()).add(visitor));
+        sessions.set(value, (sessions.get(value) ?? 0) + 1);
+      }
+      return [...pairs.entries()]
+        .map(([value, visitors]) => ({
+          value,
+          visitors: visitors.size,
+          count: sessions.get(value)!,
+        }))
+        .sort(
+          (a, b) => b.visitors - a.visitors || b.count - a.count || (a.value < b.value ? -1 : 1),
+        );
+    };
+    assert.deepEqual(r.breakdowns.entry_pages, expected('path', false, '(none)'));
+    assert.deepEqual(r.breakdowns.exit_pages, expected('path', true, '(none)'));
+    assert.deepEqual(r.breakdowns.referrers, expected('referrer_host', false, 'Direct / None'));
+    assert.deepEqual(r.breakdowns.utm_source, expected('utm_source', false, '(none)'));
+    assert.deepEqual(r.breakdowns.utm_campaign, expected('utm_campaign', false, '(none)'));
+  });
+
+  it('reads events through the time range indexes, never a whole-project scan', async () => {
+    const db = createDb();
+    insert(db, [{ path: '/', daysAgo: 1 }]);
+    const ctx = context(db);
+    const r = await runWeb(
+      { from: '-7d', filters: [{ property: 'session.utm_source', value: 'news' }] },
+      ctx,
+    );
+    assert.ok(r.sql.length > 0);
+    let steps = 0;
+    for (const sql of ctx.queries) {
+      const plan = (db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all() as { detail: string }[])
+        .map((row) => row.detail)
+        .filter((detail) => / (e|sf) /.test(` ${detail} `) || /\bevents\b/.test(detail));
+      for (const step of plan) {
+        steps++;
+        assert.match(
+          step,
+          /USING INDEX events_by_(name|time) \(project=\? AND /,
+          `${step}\n${sql}`,
+        );
+      }
+    }
+    assert.ok(
+      steps >= ctx.queries.length,
+      `only ${steps} event reads in ${ctx.queries.length} queries`,
+    );
+  });
 });
 
 describe('experiment readout', () => {

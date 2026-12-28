@@ -48,6 +48,12 @@ export interface Dialect {
   monthIndex(tsMs: string): string;
   /** Epoch milliseconds of the start of the month for an epoch-milliseconds expression. */
   monthStartMs(tsMs: string): string;
+  /**
+   * An index hint to put after an `events` table alias when the query reads one project over a
+   * time range: `'name'` when it also filters on event names, `'time'` otherwise. Empty for
+   * engines without indexes.
+   */
+  eventsIndex(by: 'name' | 'time'): string;
 }
 
 /** Characters allowed in property keys. Excluding quotes and backslashes keeps JSON paths injection-proof. */
@@ -96,6 +102,10 @@ export const sqlite: Dialect = {
     `(CAST(strftime('%Y', (${ts}) / 1000, 'unixepoch') AS INTEGER) * 12 + CAST(strftime('%m', (${ts}) / 1000, 'unixepoch') AS INTEGER) - 1)`,
   monthStartMs: (ts) =>
     `(CAST(strftime('%s', (${ts}) / 1000, 'unixepoch', 'start of month') AS INTEGER) * 1000)`,
+  // Without a hint SQLite satisfies any GROUP BY session_id from events_by_session, which reads
+  // every event the project has ever stored, whatever the time range. On a site that once had a
+  // big day that made every web report cost as much as the whole table and overloaded D1.
+  eventsIndex: (by) => `INDEXED BY events_by_${by}`,
 };
 
 function sqlitePath(path: readonly string[]): string {
@@ -134,5 +144,6 @@ export function basin(
     monthIndex: (ts) =>
       `(CAST(date_part('year', to_timestamp_millis(${ts})) AS INT) * 12 + CAST(date_part('month', to_timestamp_millis(${ts})) AS INT) - 1)`,
     monthStartMs: (ts) => `(to_unixtime(date_trunc('month', to_timestamp_millis(${ts}))) * 1000)`,
+    eventsIndex: () => '',
   };
 }

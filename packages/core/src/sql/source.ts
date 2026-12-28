@@ -55,7 +55,8 @@ function resolvedEvents(d: Dialect, o: SourceOptions): string {
     `e.ts_ms >= ${d.num(Math.floor(o.from))}`,
     `e.ts_ms < ${d.num(Math.ceil(o.to))}`,
   ];
-  if (o.events && o.events.length > 0 && !o.events.includes('*')) {
+  const byName = Boolean(o.events && o.events.length > 0 && !o.events.includes('*'));
+  if (o.events && byName) {
     const unique = [...new Set(o.events)];
     where.push(`e.event IN (${unique.map((n) => d.str(n)).join(', ')})`);
   }
@@ -69,7 +70,7 @@ function resolvedEvents(d: Dialect, o: SourceOptions): string {
       property: f.property.slice(SESSION_PREFIX.length),
     }));
     where.push(`e.session_id IN (
-      SELECT sf.session_id FROM ${d.table('events')} sf
+      SELECT sf.session_id FROM ${d.table('events')} sf ${d.eventsIndex('name')}
       WHERE sf.project = ${d.str(o.project)}
         AND sf.ts_ms >= ${d.num(Math.floor(o.from) - 86_400_000)}
         AND sf.ts_ms < ${d.num(Math.ceil(o.to))}
@@ -79,7 +80,7 @@ function resolvedEvents(d: Dialect, o: SourceOptions): string {
   }
   return `SELECT e.*,
     CASE WHEN e.user_id IS NOT NULL AND e.user_id <> '' THEN e.user_id ELSE COALESCE(i.person_id, e.person_id) END AS pid
-  FROM ${d.table('events')} e
+  FROM ${d.table('events')} e ${d.eventsIndex(byName ? 'name' : 'time')}
   LEFT JOIN (
     SELECT distinct_id, MIN(person_id) AS person_id
     FROM ${d.table('identities')}

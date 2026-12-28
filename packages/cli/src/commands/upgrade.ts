@@ -24,6 +24,7 @@ import {
   deploy,
   ensureBucket,
   ensureLake,
+  ensureReadReplication,
   installWorkerFiles,
   migrate,
   pipelinesLister,
@@ -193,6 +194,7 @@ export async function upgrade(options: UpgradeOptions, deps: UpgradeDeps = {}): 
       `In CI, map the repository secret to it (see ${CI_WORKFLOW_PATH}).`,
     );
   const wrangler = (deps.wrangler ?? createWrangler)({ token, accountId: config.accountId }, root);
+  const fetcher = deps.fetcher ?? fetch;
   const report = (status: 'ok' | 'created' | 'skipped', label: string, detail?: string) => {
     if (options.json) return;
     (status === 'skipped' ? skip : ok)(`${label}${detail ? color.dim(` (${detail})`) : ''}`);
@@ -221,7 +223,7 @@ export async function upgrade(options: UpgradeOptions, deps: UpgradeDeps = {}): 
         namespace: config.lake.namespace,
         token,
         dir,
-        list: pipelinesLister(deps.fetcher ?? fetch, { token, accountId: config.accountId }),
+        list: pipelinesLister(fetcher, { token, accountId: config.accountId }),
         version: lakeVersion,
         changes: deps.lakeChanges,
       },
@@ -244,6 +246,12 @@ export async function upgrade(options: UpgradeOptions, deps: UpgradeDeps = {}): 
   installWorkerFiles(dir, bundle);
   const configPath = join(dir, 'wrangler.jsonc');
   writeFileSync(configPath, renderWranglerConfig(config));
+  await ensureReadReplication(
+    fetcher,
+    { token, accountId: config.accountId },
+    config.d1.id,
+    report,
+  );
   await migrate(wrangler, config.d1.name, configPath);
   report('ok', 'Migrations applied');
   await deploy(wrangler, configPath);

@@ -1455,6 +1455,64 @@ describe('maintenance', () => {
   });
 });
 
+describe('D1 overload', () => {
+  const OVERLOADED =
+    'D1_ERROR: D1 DB is overloaded. Too many resources consumed within a 10 second window.';
+
+  /** Make the next `times` batches fail the way an overloaded D1 does. */
+  const overloadBatches = (times: number) => {
+    const real = t.db.batch.bind(t.db);
+    let left = times;
+    t.db.batch = async (statements) => {
+      if (left-- > 0) throw new Error(OVERLOADED);
+      return real(statements);
+    };
+  };
+
+  it('retries an event batch until D1 accepts it', async () => {
+    await setup();
+    overloadBatches(1);
+    const res = await t.ingest([wire('signup')]);
+    assert.equal(res.status, 204, await res.text());
+    assert.equal(rows("SELECT * FROM events WHERE event = 'signup'").length, 1);
+  });
+
+  it('retries a replay chunk and counts it once', async () => {
+    await setup();
+    overloadBatches(1);
+    const res = await t.call(
+      'POST',
+      '/r?project=acme&session=busy&seq=0&page=p1&start=1000&end=2000&clicks=1&enc=json',
+      { key: null, body: '[]' },
+    );
+    assert.equal(res.status, 204, await res.text());
+    const [replay] = rows("SELECT chunks, clicks FROM replays WHERE session_id = 'busy'");
+    assert.deepEqual({ ...replay }, { chunks: 1, clicks: 1 });
+  });
+
+  it('answers a report with 503 and Retry-After instead of an internal error', async () => {
+    t = testApp(
+      {},
+      {
+        createStore: (env) => {
+          const store = new D1Store(env.DB);
+          store.query = async () => {
+            throw new Error(OVERLOADED);
+          };
+          return store;
+        },
+      },
+    );
+    await t.json('POST', '/api/projects', { body: { id: 'acme', name: 'Acme' } });
+    const res = await t.call('POST', '/api/query', { body: { kind: 'web', project: 'acme' } });
+    assert.equal(res.status, 503);
+    assert.equal(res.headers.get('Retry-After'), '10');
+    const body = (await res.json()) as { error: string; hint: string };
+    assert.match(body.error, /busy/);
+    assert.match(body.hint, /Try again in 10 seconds/);
+  });
+});
+
 describe('D1 limits, idempotent replay uploads and resumable erasure', () => {
   beforeEach(() => setup());
 

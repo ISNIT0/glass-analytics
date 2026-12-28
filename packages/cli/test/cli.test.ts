@@ -26,6 +26,7 @@ import { GLASS_VERSION } from '@dataflare/core/version';
 import { testApp } from '../../worker/test/harness.ts';
 import { agentsSection, importsAgentsMd, upsertSection } from '../src/agent-files.ts';
 import {
+  ensureReadReplication,
   lakeResourceNames,
   renderWranglerConfig,
   replayBucketConfig,
@@ -957,5 +958,44 @@ describe('generated wrangler config', () => {
       assert.deepEqual(render({ route }).routes, [route]);
     }
     assert.equal(render({}).routes, undefined);
+  });
+});
+
+describe('D1 read replication', () => {
+  const auth = { token: 'cf-token', accountId: 'acct-1' };
+
+  it('turns it on through the D1 API', async () => {
+    const calls: { url: string; method?: string; body?: string }[] = [];
+    const fetcher = (async (url: string, init?: RequestInit) => {
+      calls.push({ url, method: init?.method, body: String(init?.body) });
+      return Response.json({ success: true, result: {} });
+    }) as typeof fetch;
+    const reports: string[] = [];
+    const on = await ensureReadReplication(fetcher, auth, 'db-1', (status, label) =>
+      reports.push(`${status} ${label}`),
+    );
+    assert.equal(on, true);
+    assert.deepEqual(calls, [
+      {
+        url: 'https://api.cloudflare.com/client/v4/accounts/acct-1/d1/database/db-1',
+        method: 'PUT',
+        body: JSON.stringify({ read_replication: { mode: 'auto' } }),
+      },
+    ]);
+    assert.deepEqual(reports, ['ok D1 read replication']);
+  });
+
+  it('carries on, saying how to turn it on, when the token may not', async () => {
+    const fetcher = (async () =>
+      Response.json(
+        { success: false, errors: [{ message: 'Authentication error' }] },
+        { status: 403 },
+      )) as unknown as typeof fetch;
+    const reports: string[] = [];
+    const on = await ensureReadReplication(fetcher, auth, 'db-1', (status, label, detail) =>
+      reports.push(`${status} ${label}: ${detail}`),
+    );
+    assert.equal(on, false);
+    assert.match(reports[0]!, /^skipped D1 read replication: Authentication error; turn it on/);
   });
 });
