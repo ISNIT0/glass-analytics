@@ -23,6 +23,12 @@ export interface D1PreparedStatement {
 export interface D1Database {
   prepare(sql: string): D1PreparedStatement;
   batch(statements: D1PreparedStatement[]): Promise<D1Result[]>;
+  /**
+   * A Sessions API session. With `'first-unconstrained'` its reads go to the nearest read
+   * replica when the database has read replication on, and to the primary when it is off.
+   * Optional because test doubles need not have it.
+   */
+  withSession?(constraint: 'first-unconstrained' | 'first-primary'): D1Database;
 }
 
 export interface R2Object {

@@ -15,8 +15,19 @@ const MIGRATION = new URL('../../worker/migrations/0001_init.sql', import.meta.u
 export const NOW = Date.UTC(2026, 9, 31, 12, 0, 0); // Sat 31 Oct 2026, 12:00 UTC
 export const DAY = 86_400_000;
 
+/**
+ * Apply D1's limits that SQLite's defaults are looser than: D1 rejects a compound SELECT of
+ * more than 5 terms (SQLite allows 500). Node 24 can set this; older Node has no `limits` and
+ * runs without it.
+ */
+function useD1Limits(db: DatabaseSync): void {
+  const limits = (db as unknown as { limits?: { compoundSelect: number } }).limits;
+  if (limits) limits.compoundSelect = 5;
+}
+
 export function createDb(): DatabaseSync {
   const db = new DatabaseSync(':memory:');
+  useD1Limits(db);
   db.exec(readFileSync(MIGRATION, 'utf8'));
   return db;
 }

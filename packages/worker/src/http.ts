@@ -5,6 +5,8 @@
  * a few dozen lines, and fewer dependencies make the Worker easier to audit.
  */
 
+import { isD1Overloaded, OVERLOAD_RETRY_AFTER_SECONDS } from './overload.ts';
+
 export class HttpError extends Error {
   readonly status: number;
   readonly hint?: string;
@@ -66,6 +68,16 @@ export function errorResponse(err: unknown): Response {
     (err instanceof Error && err.name === 'UnsafeSqlError')
   ) {
     return json({ error: err.message }, { status: 400 });
+  }
+  if (isD1Overloaded(err)) {
+    console.warn('[glass] D1 overloaded', err instanceof Error ? err.message : String(err));
+    return json(
+      {
+        error: 'The database is busy: it did too much work in the last few seconds.',
+        hint: `Try again in ${OVERLOAD_RETRY_AFTER_SECONDS} seconds. A shorter date range costs less.`,
+      },
+      { status: 503, headers: { 'Retry-After': String(OVERLOAD_RETRY_AFTER_SECONDS) } },
+    );
   }
   console.error('[glass] unhandled error', err);
   return json(

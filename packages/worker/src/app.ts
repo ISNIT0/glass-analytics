@@ -22,6 +22,7 @@ import { CORS_HEADERS, errorResponse, HttpError, json } from './http.ts';
 import { handleIngest } from './ingest.ts';
 import { llmsTxt } from './llms.ts';
 import { handleMcp } from './mcp/server.ts';
+import { retryOverloaded } from './overload.ts';
 import { handleReplayChunk } from './replays.ts';
 import { GlassService } from './service.ts';
 import { D1Store } from './stores/d1.ts';
@@ -101,11 +102,12 @@ export function createApp(options: AppOptions) {
           return withCors(json(await service.health()));
         case '/e':
           if (request.method !== 'POST') break;
-          await handleIngest(request, env, store, now);
+          // Each attempt reads its own copy of the body.
+          await retryOverloaded(() => handleIngest(request.clone(), env, store, now));
           return new Response(null, { status: 204, headers: CORS_HEADERS });
         case '/r':
           if (request.method !== 'POST') break;
-          await handleReplayChunk(request, env, url);
+          await retryOverloaded(() => handleReplayChunk(request.clone(), env, url));
           return new Response(null, { status: 204, headers: CORS_HEADERS });
         case '/f':
           if (request.method !== 'POST') break;

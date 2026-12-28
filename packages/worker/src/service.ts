@@ -85,6 +85,7 @@ import {
   replaysEnabled,
   writeCachedSummary,
 } from './replays.ts';
+import { cachedReport } from './report-cache.ts';
 import type { EventStore } from './stores/types.ts';
 
 const project = z.string().optional();
@@ -548,7 +549,12 @@ export class GlassService {
     const spec = def.schema.parse(input) as { project?: string };
     const ctx = await this.context(spec.project);
     const run = def.run as unknown as (s: unknown, c: QueryContext) => Promise<ResultBase>;
-    const result = await run(await this.resolveCohorts(ctx.project, spec), ctx);
+    const compute = async () => run(await this.resolveCohorts(ctx.project, spec), ctx);
+    // Web reports are the heaviest read and the one people refresh; reuse one for a few seconds.
+    const result =
+      kind === 'web'
+        ? await cachedReport(`${this.baseUrl}\n${ctx.project}\n${JSON.stringify(spec)}`, compute)
+        : await compute();
     // Web lives under Reports; trends/funnel/retention stay as ephemeral Insights links.
     const route = kind === 'web' ? 'reports' : `insights/${kind}`;
     return {

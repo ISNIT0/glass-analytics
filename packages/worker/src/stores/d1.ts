@@ -13,9 +13,17 @@ export class D1Store implements EventStore {
   readonly dialect = sqlite;
   readonly freshnessSeconds = 0;
   private readonly db: D1Database;
+  /**
+   * Where analytics reads go: a read replica when the database has read replication on. Each
+   * replica has its own load budget, so a heavy report can't use up the primary's, which
+   * ingest writes to. One session per store (per request) keeps a report's queries consistent
+   * with each other.
+   */
+  private readonly reads: D1Database;
 
   constructor(db: D1Database) {
     this.db = db;
+    this.reads = db.withSession?.('first-unconstrained') ?? db;
   }
 
   async write(events: StoredEvent[]): Promise<void> {
@@ -39,7 +47,7 @@ export class D1Store implements EventStore {
   }
 
   async query(sql: string): Promise<Row[]> {
-    const { results, meta } = await this.db.prepare(sql).all<Row>();
+    const { results, meta } = await this.reads.prepare(sql).all<Row>();
     // Every caller reads, and people's own SQL is guarded before it gets here. This can't undo
     // a write, but if something ever slips past the guard it fails loudly instead of quietly.
     if (meta?.changed_db) {

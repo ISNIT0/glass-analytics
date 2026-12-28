@@ -21,6 +21,7 @@ import {
   ensureBucket,
   ensureD1,
   ensureLake,
+  ensureReadReplication,
   installWorkerFiles,
   listAccounts,
   migrate,
@@ -262,6 +263,7 @@ export async function init(options: InitOptions, deps: InitDeps = {}): Promise<v
   const wrangler = (deps.wrangler ?? createWrangler)({ token, accountId: account.id }, root);
   try {
     const d1 = await ensureD1(wrangler, name, eu, report);
+    await ensureReadReplication(fetcher, { token, accountId: account.id }, d1.id, report);
     let replay: GlassConfig['replay'] = wantReplay ? null : false;
     if (wantReplay) {
       const bucket = `${name}-replays`;

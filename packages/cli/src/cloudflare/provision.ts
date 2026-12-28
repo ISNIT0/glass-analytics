@@ -53,6 +53,48 @@ export async function ensureD1(
   return { name, id: db.uuid };
 }
 
+/**
+ * Turn on D1 read replication. Reports read through a replica (the Worker uses the Sessions
+ * API), so a heavy report spends a replica's load budget instead of the primary's, which ingest
+ * writes to. Free, and replicas of an EU database stay in the EU. Not fatal: an older token may
+ * lack the permission, and Dataflare works the same without replicas.
+ */
+export async function ensureReadReplication(
+  fetcher: typeof fetch,
+  auth: { token: string; accountId: string },
+  databaseId: string,
+  report: ProvisionReport,
+): Promise<boolean> {
+  const label = 'D1 read replication';
+  try {
+    const res = await fetcher(
+      `https://api.cloudflare.com/client/v4/accounts/${auth.accountId}/d1/database/${databaseId}`,
+      {
+        method: 'PUT',
+        headers: { Authorization: `Bearer ${auth.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ read_replication: { mode: 'auto' } }),
+      },
+    );
+    const body = (await res.json().catch(() => null)) as {
+      success?: boolean;
+      errors?: { message?: string }[];
+    } | null;
+    if (!res.ok || !body?.success) {
+      throw new Error(body?.errors?.[0]?.message ?? `HTTP ${res.status}`);
+    }
+    report('ok', label, 'reports read from replicas');
+    return true;
+  } catch (err) {
+    const why = err instanceof Error ? err.message : String(err);
+    report(
+      'skipped',
+      label,
+      `${why}; turn it on under D1 › your database › Settings, or give the token D1 › Edit`,
+    );
+    return false;
+  }
+}
+
 /** Create an R2 bucket. Returns false when R2 is not enabled on the account. */
 export async function ensureBucket(
   wrangler: Wrangler,

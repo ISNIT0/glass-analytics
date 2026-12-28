@@ -4,15 +4,13 @@
  * 1. totals for the range (visitors, pageviews, sessions, bounces, duration)
  * 2. totals for the previous period of the same length (for change %)
  * 3. a visitors/pageviews time series
- * 4. every breakdown table (chunked UNION ALLs — D1 caps compound SELECTs at 7)
+ * 4. every breakdown table, in two queries: one for per-pageview tables, one for per-session
+ *    tables (entry, exit and sources)
  * 5. web vitals samples (p75 computed here, since SQLite has no percentile function)
  *
  * Visitors are distinct `distinct_id`s (devices), as in other web analytics tools;
  * product analytics (trends/funnels/retention) count persons instead.
  */
-
-/** D1's SQLITE_MAX_COMPOUND_SELECT is 7; stay under it with headroom. */
-const MAX_UNION = 5;
 
 import { SYSTEM_EVENTS } from '../events.ts';
 import type { Dialect } from '../sql/dialect.ts';
@@ -114,63 +112,109 @@ function breakdownsSql(
   range: TimeRange,
   filters: WebSpec['filters'],
 ): string[] {
-  const cte = eventsCte(d, {
-    project: ctx.project,
-    ...range,
-    events: [PV, SYSTEM_EVENTS.exception],
-    filters,
-  });
+  const source = (events: string[]) =>
+    eventsCte(d, { project: ctx.project, ...range, events, filters });
   const none = (expr: string) => `COALESCE(NULLIF(${expr}, ''), '(none)')`;
   // Visitors are counted in two steps (one row per value and visitor, then rows per value)
   // rather than COUNT(DISTINCT): exact on both engines, and Basin SQL rejects this many
   // COUNT(DISTINCT … GROUP BY) in one query at tens of millions of events.
-  const simple = (name: string, expr: string, event: string = PV) =>
+  const table = (name: string, rows: string) =>
     `SELECT * FROM (
   SELECT ${d.str(name)} AS dim, val, COUNT(*) AS visitors, SUM(c) AS n
-  FROM (
-    SELECT val, distinct_id, COUNT(*) AS c
-    FROM (SELECT ${expr} AS val, distinct_id FROM ev WHERE event = ${d.str(event)}) t
-    GROUP BY val, distinct_id
-  ) u
+  FROM (${rows}) u
   GROUP BY val ORDER BY visitors DESC, n DESC, val ASC LIMIT 10
 ) ${name}_t`;
+  const simple = (name: string, expr: string, event: string = PV) =>
+    table(
+      name,
+      `SELECT val, distinct_id, COUNT(*) AS c
+    FROM (SELECT ${expr} AS val, distinct_id FROM ev WHERE event = ${d.str(event)}) t
+    GROUP BY val, distinct_id`,
+    );
   // Per-session value taken from the first (entry) or last (exit) pageview. Sources are
   // attributed this way too: a visit from a campaign counts once for that campaign, not
   // once per internal page viewed afterwards. `n` counts sessions.
-  const edge = (name: string, agg: 'MIN' | 'MAX', expr: string) =>
-    `SELECT * FROM (
-  SELECT ${d.str(name)} AS dim, val, COUNT(*) AS visitors, SUM(c) AS n
-  FROM (
-    SELECT val, distinct_id, COUNT(*) AS c
-    FROM (
-      SELECT ev.session_id, MIN(${expr}) AS val, MIN(ev.distinct_id) AS distinct_id
-      FROM (SELECT session_id, ${agg}(ts_ms) AS t FROM ev WHERE event = ${d.str(PV)} GROUP BY session_id) x
-      JOIN ev ON ev.session_id = x.session_id AND ev.ts_ms = x.t AND ev.event = ${d.str(PV)}
-      GROUP BY ev.session_id
-    ) t
-    GROUP BY val, distinct_id
-  ) u
-  GROUP BY val ORDER BY visitors DESC, n DESC, val ASC LIMIT 10
-) ${name}_t`;
-  const parts = [
+  const edge = (name: EdgeName) =>
+    table(
+      name,
+      `SELECT ${name} AS val, ${EDGES[name].last ? 'last_did' : 'first_did'} AS distinct_id, COUNT(*) AS c
+    FROM sess GROUP BY ${name}, ${EDGES[name].last ? 'last_did' : 'first_did'}`,
+    );
+  // One pass over the pageviews finds every session's first and last values. Prefixing each
+  // value with a fixed-width timestamp key makes MIN() pick the value at the earliest (or, with
+  // the key reversed, the latest) pageview, and the smallest value among pageviews at the same
+  // instant. This avoids both a self-join per table and window functions (budget-gated in
+  // Basin SQL). Keys are 15 digits for any timestamp below 9e14 ms (the year 30000).
+  const at = (last: boolean, expr: string) => {
+    const key = last ? `999999999999999 - ts_ms` : `ts_ms + 100000000000000`;
+    return `substr(MIN(CAST(${key} AS VARCHAR) || ${expr}), 16)`;
+  };
+  const sessions = `sess AS (
+  SELECT session_id,
+    ${at(false, 'distinct_id')} AS first_did,
+    ${at(true, 'distinct_id')} AS last_did,
+    ${EDGE_NAMES.map((name) => `${at(EDGES[name].last, orEmpty(EDGES[name]))} AS ${name}`).join(',\n    ')}
+  FROM ev WHERE event = ${d.str(PV)}
+  GROUP BY session_id
+)`;
+  const perPageview = [
     simple('pages', none('path')),
-    edge('entry_pages', 'MIN', none('ev.path')),
-    edge('exit_pages', 'MAX', none('ev.path')),
-    edge('referrers', 'MIN', `COALESCE(NULLIF(ev.referrer_host, ''), 'Direct / None')`),
-    edge('utm_source', 'MIN', none('ev.utm_source')),
-    edge('utm_medium', 'MIN', none('ev.utm_medium')),
-    edge('utm_campaign', 'MIN', none('ev.utm_campaign')),
     simple('countries', none('country')),
     simple('devices', none('device')),
     simple('browsers', none('browser')),
     simple('os', none('os')),
     simple('errors', none(d.jsonText('props', ['message'])), SYSTEM_EVENTS.exception),
   ];
-  const chunks: string[] = [];
-  for (let i = 0; i < parts.length; i += MAX_UNION) {
-    chunks.push(`WITH ${cte}\n${parts.slice(i, i + MAX_UNION).join('\nUNION ALL\n')}`);
+  const perSession = EDGE_NAMES.map(edge);
+  return [
+    `WITH ${source([PV, SYSTEM_EVENTS.exception])}\n${unionAll(perPageview)}`,
+    `WITH ${source([PV])},\n${sessions}\n${unionAll(perSession)}`,
+  ];
+}
+
+/** D1 rejects a compound SELECT of more than this many terms. */
+const MAX_UNION = 5;
+
+/**
+ * UNION ALL of any number of `SELECT * FROM (…) name` parts. Past D1's limit the parts are
+ * grouped into derived tables, each its own compound SELECT, so one query (and one pass over
+ * the CTEs) still answers every table.
+ */
+function unionAll(parts: string[]): string {
+  if (parts.length <= MAX_UNION) return parts.join('\nUNION ALL\n');
+  const size = Math.ceil(parts.length / Math.ceil(parts.length / MAX_UNION));
+  const groups: string[] = [];
+  for (let i = 0; i < parts.length; i += size) {
+    groups.push(
+      `SELECT * FROM (\n${parts.slice(i, i + size).join('\nUNION ALL\n')}\n) g${groups.length}`,
+    );
   }
-  return chunks;
+  return unionAll(groups);
+}
+
+interface Edge {
+  /** The column to read. */
+  expr: string;
+  /** Read it from the session's last pageview instead of its first. */
+  last: boolean;
+  /** The value shown when the column is empty. */
+  empty: string;
+}
+
+/** Tables read from each session's first pageview, or its last. */
+const EDGES = {
+  entry_pages: { expr: 'path', last: false, empty: '(none)' },
+  exit_pages: { expr: 'path', last: true, empty: '(none)' },
+  referrers: { expr: 'referrer_host', last: false, empty: 'Direct / None' },
+  utm_source: { expr: 'utm_source', last: false, empty: '(none)' },
+  utm_medium: { expr: 'utm_medium', last: false, empty: '(none)' },
+  utm_campaign: { expr: 'utm_campaign', last: false, empty: '(none)' },
+} as const satisfies Record<string, Edge>;
+type EdgeName = keyof typeof EDGES;
+const EDGE_NAMES = Object.keys(EDGES) as EdgeName[];
+
+function orEmpty(edge: Edge): string {
+  return `COALESCE(NULLIF(${edge.expr}, ''), '${edge.empty}')`;
 }
 
 function vitalsSql(
