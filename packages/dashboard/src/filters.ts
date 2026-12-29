@@ -5,7 +5,8 @@
  */
 
 import { h } from './dom.ts';
-import { currentRoute, go } from './state.ts';
+import { currentPath, currentRoute, goExact } from './state.ts';
+import { withoutValue } from './url.ts';
 
 export interface UrlFilter {
   property: string;
@@ -49,11 +50,8 @@ export function filterChips(): HTMLElement | null {
           class: 'chip',
           title: 'Remove filter',
           onclick: () => {
-            const params = new URLSearchParams(route.params);
-            const rest = params.getAll('f').filter((x) => x !== `${f.property}:${f.value}`);
-            params.delete('f');
-            for (const x of rest) params.append('f', x);
-            go([route.page, ...route.rest].join('/'), Object.fromEntries(params), false);
+            // Object.fromEntries would keep only one of the remaining filters.
+            goExact(currentPath(), withoutValue(route.params, 'f', `${f.property}:${f.value}`));
           },
         },
         f.property.startsWith('session.')

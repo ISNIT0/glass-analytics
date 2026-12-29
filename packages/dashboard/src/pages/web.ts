@@ -36,7 +36,7 @@ import {
   duration,
   percent,
 } from '../format.ts';
-import { currentRoute, go, href, prefs, type Route, scope } from '../state.ts';
+import { currentRoute, go, href, prefs, type Route, scope, stay } from '../state.ts';
 
 type Result = WebResult & { project: string };
 type ReportTab = 'web' | 'marketing' | 'health';
@@ -388,11 +388,7 @@ function mainChart(r: Result, selected: Metric): HTMLElement {
 }
 
 function setMetric(m: Metric): void {
-  const route = currentRoute();
-  go([route.page, ...route.rest].join('/'), {
-    ...Object.fromEntries(route.params),
-    metric: m === 'visitors' ? null : m,
-  });
+  stay({ metric: m === 'visitors' ? null : m });
 }
 
 function webReport(r: Result): Node[] {
