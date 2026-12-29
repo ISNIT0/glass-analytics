@@ -775,6 +775,14 @@ describe('dataflare upgrade', () => {
     assert.deepEqual(config().replay, before);
   });
 
+  it('dataflare ci reports a workflow it cannot read instead of overwriting it', async () => {
+    const { root } = await installed();
+    const path = join(root, '.github', 'workflows', 'glass.yml');
+    rmSync(path);
+    mkdirSync(path);
+    assert.throws(() => ci({ json: true }, { root }), /EISDIR/);
+  });
+
   it('dataflare ci keeps a hand-written workflow', async () => {
     const { root } = await installed();
     writeFileSync(join(root, '.github', 'workflows', 'glass.yml'), 'name: mine\n');

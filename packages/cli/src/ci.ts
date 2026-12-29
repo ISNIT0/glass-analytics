@@ -136,6 +136,16 @@ function currentSettings(workflow: string): { branch?: string; secret?: string }
   };
 }
 
+/** The file's text, or null when there is none. One read and no existence check first, so no race. */
+function readIfExists(path: string): string | null {
+  try {
+    return readFileSync(path, 'utf8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw err;
+  }
+}
+
 /**
  * Write the workflow. Leaves a hand-edited workflow alone (one without the
  * generated marker) and reports it as kept. Rewriting a generated one keeps
@@ -146,7 +156,7 @@ export function writeCiWorkflow(
   options: CiOptions = {},
 ): { path: string; status: 'created' | 'updated' | 'kept'; branch: string; secret: string } {
   const path = join(root, CI_WORKFLOW_PATH);
-  const current = existsSync(path) ? readFileSync(path, 'utf8') : null;
+  const current = readIfExists(path);
   const ours = current !== null && (current.startsWith(MARKER) || current.startsWith(OLD_MARKER));
   const kept = ours ? currentSettings(current) : {};
   const branch = options.branch ?? kept.branch ?? defaultBranch(root);
