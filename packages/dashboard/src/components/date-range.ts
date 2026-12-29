@@ -6,7 +6,7 @@
 
 import { DAY_MS, resolveRange } from '@dataflare/core/time';
 import { h } from '../dom.ts';
-import { go, prefs, type Route } from '../state.ts';
+import { prefs, type Route, stay } from '../state.ts';
 import { icon } from './icons.ts';
 import { popover, toggle } from './menu.ts';
 
@@ -86,7 +86,6 @@ export function rangeDays(from: string, to?: string | null): number {
 export function dateRangeControl(route: Route, onCompareChange: () => void): HTMLElement {
   const from = route.params.get('from') ?? '-30d';
   const to = route.params.get('to');
-  const target = [route.page, ...route.rest].join('/');
   const trigger = h(
     'button',
     { type: 'button', class: 'select-trigger date-trigger', 'aria-label': 'Date range' },
@@ -136,7 +135,7 @@ export function dateRangeControl(route: Route, onCompareChange: () => void): HTM
         const endDay = toInput.value || isoDay(Date.now());
         const exclusive = isoDay(Date.parse(endDay) + DAY_MS);
         close();
-        go(target, { from: fromInput.value, to: exclusive });
+        stay({ from: fromInput.value, to: exclusive });
       });
       return h(
         'div',
@@ -155,7 +154,7 @@ export function dateRangeControl(route: Route, onCompareChange: () => void): HTM
                 'aria-selected': String(selected),
                 onclick: () => {
                   close();
-                  go(target, { from: p.from, to: p.to ?? null });
+                  stay({ from: p.from, to: p.to ?? null });
                 },
               },
               h('span', { class: 'menu-label' }, p.label),

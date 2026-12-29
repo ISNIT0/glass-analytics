@@ -3,6 +3,8 @@
  * localStorage (the API key and preferences).
  */
 
+import { hashFor, type ParamChanges, withChanges } from './url.ts';
+
 const base = document.querySelector<HTMLMetaElement>('meta[name="glass-base"]')?.content ?? '';
 
 /**
@@ -107,6 +109,25 @@ export function currentRoute(): Route {
   const [path = '', query = ''] = hash.split('?');
   const [page = 'reports', ...rest] = path.split('/').filter(Boolean).map(decodeURIComponent);
   return { page, rest, params: new URLSearchParams(query) };
+}
+
+/**
+ * Stay on this page with some parameters changed. Every other one stays, so the date range
+ * picker doesn't drop a segment page's property and value, or the active filters.
+ */
+export function stay(changes: ParamChanges): void {
+  goExact(currentPath(), withChanges(currentRoute().params, changes));
+}
+
+/** Navigate with exactly these parameters, repeated ones included. */
+export function goExact(page: string, params: URLSearchParams): void {
+  location.hash = hashFor(page, params);
+}
+
+/** The current page and its path segments, e.g. "reports/segment". */
+export function currentPath(): string {
+  const route = currentRoute();
+  return [route.page, ...route.rest].join('/');
 }
 
 /** Navigate, keeping the shared project and date range parameters unless overridden. */

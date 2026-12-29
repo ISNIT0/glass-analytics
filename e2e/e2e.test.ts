@@ -262,6 +262,22 @@ describe('Dataflare end to end', { timeout: 120_000 }, () => {
     await page.waitForTimeout(1500);
     await page.screenshot({ path: `${SHOTS}dashboard-replay.png`, fullPage: true });
 
+    // Changing the date range on a segment page keeps the segment (it used to drop p and v,
+    // and the report failed with "Property name cannot be empty").
+    await page.goto(
+      `${server.glassUrl}/app#/reports/segment?project=demo&p=path&v=${encodeURIComponent('/pricing')}&f=${encodeURIComponent('device:desktop')}`,
+    );
+    await page.waitForSelector('.kpis');
+    await page.click('.date-trigger');
+    await page.click('text=Last 7 days');
+    await page.waitForFunction(() => location.hash.includes('from=-7d'));
+    const params = new URLSearchParams(new URL(page.url()).hash.split('?')[1]);
+    assert.equal(params.get('p'), 'path');
+    assert.equal(params.get('v'), '/pricing');
+    assert.equal(params.get('f'), 'device:desktop');
+    await page.waitForSelector('.kpis');
+    assert.equal(await page.textContent('.page-title h1'), '/pricing');
+
     await page.goto(`${server.glassUrl}/app#/flags?project=demo`);
     await page.waitForSelector('text=new-cta');
     await page.goto(`${server.glassUrl}/app#/events?project=demo`);
