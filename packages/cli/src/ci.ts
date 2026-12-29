@@ -126,28 +126,52 @@ ${o.lake ? lakeJob(o.secret) : ''}`;
 }
 
 /**
+ * The branch and secret a generated workflow already uses, so rewriting it keeps them. A team may
+ * point the workflow at a narrower token (say GLASS_CLOUDFLARE_API_TOKEN) without un-generating it.
+ */
+function currentSettings(workflow: string): { branch?: string; secret?: string } {
+  return {
+    branch: /^\s*branches:\s*\[\s*([^\],\s]+)\s*\]/m.exec(workflow)?.[1],
+    secret: /\$\{\{\s*secrets\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/.exec(workflow)?.[1],
+  };
+}
+
+/** The file's text, or null when there is none. One read and no existence check first, so no race. */
+function readIfExists(path: string): string | null {
+  try {
+    return readFileSync(path, 'utf8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw err;
+  }
+}
+
+/**
  * Write the workflow. Leaves a hand-edited workflow alone (one without the
- * generated marker) and reports it as kept. Returns what happened.
+ * generated marker) and reports it as kept. Rewriting a generated one keeps
+ * its branch and secret unless options name others. Returns what happened.
  */
 export function writeCiWorkflow(
   root: string,
   options: CiOptions = {},
 ): { path: string; status: 'created' | 'updated' | 'kept'; branch: string; secret: string } {
-  const branch = options.branch ?? defaultBranch(root);
-  const secret = options.secret ?? CI_SECRET;
   const path = join(root, CI_WORKFLOW_PATH);
+  const current = readIfExists(path);
+  const ours = current !== null && (current.startsWith(MARKER) || current.startsWith(OLD_MARKER));
+  const kept = ours ? currentSettings(current) : {};
+  const branch = options.branch ?? kept.branch ?? defaultBranch(root);
+  const secret = options.secret ?? kept.secret ?? CI_SECRET;
+  if (current !== null && !ours) return { path: CI_WORKFLOW_PATH, status: 'kept', branch, secret };
   const next = ciWorkflow({ branch, secret, lake: loadConfig(root)?.store === 'lake' });
-  if (existsSync(path)) {
-    const current = readFileSync(path, 'utf8');
-    if (!current.startsWith(MARKER) && !current.startsWith(OLD_MARKER))
-      return { path: CI_WORKFLOW_PATH, status: 'kept', branch, secret };
-    if (current === next) return { path: CI_WORKFLOW_PATH, status: 'kept', branch, secret };
-    writeFileSync(path, next);
-    return { path: CI_WORKFLOW_PATH, status: 'updated', branch, secret };
-  }
+  if (current === next) return { path: CI_WORKFLOW_PATH, status: 'kept', branch, secret };
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, next);
-  return { path: CI_WORKFLOW_PATH, status: 'created', branch, secret };
+  return {
+    path: CI_WORKFLOW_PATH,
+    status: current === null ? 'created' : 'updated',
+    branch,
+    secret,
+  };
 }
 
 /** What a human or agent must do after the workflow is written. Shown by `dataflare init` and `dataflare ci`. */

@@ -118,12 +118,6 @@ export async function upgrade(options: UpgradeOptions, deps: UpgradeDeps = {}): 
     config.retentionDays = options.retentionDays || null;
   }
   const ci = options.ci ?? inCi(env);
-  const credentials = loadCredentials(root);
-  if (!credentials && !ci)
-    throw new UsageError(
-      'No .glass/credentials.json in this project.',
-      'Run `npx dataflare-cli init` again to restore keys, or deploy from CI (`dataflare upgrade --ci`), which leaves Worker secrets as they are.',
-    );
   const dir = glassDir(root);
   const bundle = deps.bundleDir ?? workerBundleDir();
 
@@ -178,6 +172,15 @@ export async function upgrade(options: UpgradeOptions, deps: UpgradeDeps = {}): 
     line(color.dim('  Deploying from this machine instead: dataflare upgrade --local'));
     return;
   }
+
+  // Only a deploy from this machine sets Worker secrets, so only it needs the keys. Staging doesn't:
+  // a fresh clone (credentials.json is git-ignored) can stage an upgrade for CI to deploy.
+  const credentials = loadCredentials(root);
+  if (!credentials && !ci)
+    throw new UsageError(
+      'No .glass/credentials.json in this project.',
+      'Run `npx dataflare-cli init` again to restore keys, or deploy from CI (`dataflare upgrade --ci`), which leaves Worker secrets as they are.',
+    );
 
   const token =
     options.token ??

@@ -126,9 +126,9 @@ npx dataflare-cli@latest upgrade   # stages the new Worker, migrations and versi
 git add .glass && git commit -m "Upgrade Dataflare" && git push   # or open a PR; CI migrates and deploys
 ```
 
-In CI, the workflow runs `npx dataflare-cli@<pinned version> upgrade --ci`, which applies migrations and redeploys without prompts or local credentials.
+Staging needs no `credentials.json`, so a fresh clone can do it. In CI, the workflow runs `npx dataflare-cli@<pinned version> upgrade --ci`, which applies migrations and redeploys without prompts or local credentials.
 
-- No workflow yet (installed before this existed, or with `--no-ci`)? `npx dataflare-cli ci` writes it. Options: `--branch`, `--secret`. A workflow you have edited by hand (without the generated header) is left alone.
+- No workflow yet (installed before this existed, or with `--no-ci`)? `npx dataflare-cli ci` writes it. Options: `--branch`, `--secret`. A workflow you have edited by hand (without the generated header) is left alone. Upgrades refresh a generated workflow but keep the branch and secret it uses, so you can point it at a narrower token by editing just that line.
 - No GitHub Actions? Without the workflow, `dataflare upgrade` deploys directly, as before. `dataflare upgrade --local` forces a direct deploy even when the workflow exists; use it only in emergencies, since the repo then no longer matches what is live.
 - `dataflare upgrade` refuses to replace a newer Worker with an older one (for example a stale `npx` cache). Use `@latest`. `--allow-downgrade` overrides this.
 
