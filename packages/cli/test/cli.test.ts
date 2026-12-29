@@ -571,6 +571,92 @@ describe('dataflare upgrade', () => {
     assert.equal(version(root), GLASS_VERSION);
   });
 
+  it('stages on a laptop without credentials.json, as in a fresh clone', async () => {
+    const { root, fake } = await installed();
+    rmSync(join(root, '.glass', 'credentials.json'));
+    setVersion(root, '0.0.1');
+    await quiet(() =>
+      upgrade(
+        { json: true },
+        {
+          root,
+          wrangler: () => fake.wrangler,
+          fetcher: fetcherFor(worker),
+          bundleDir: BUNDLE,
+          env: {},
+        },
+      ),
+    );
+    assert.deepEqual(fake.commands, [], 'nothing is deployed');
+    assert.equal(version(root), GLASS_VERSION);
+  });
+
+  it('still needs credentials.json to deploy from a laptop', async () => {
+    const { root, fake } = await installed();
+    rmSync(join(root, '.glass', 'credentials.json'));
+    rmSync(join(root, '.github', 'workflows', 'glass.yml'));
+    setVersion(root, '0.0.1');
+    await assert.rejects(
+      upgrade(
+        { json: true, token: 'cf-token' },
+        {
+          root,
+          wrangler: () => fake.wrangler,
+          fetcher: fetcherFor(worker),
+          bundleDir: BUNDLE,
+          env: {},
+        },
+      ),
+      /No \.glass\/credentials\.json/,
+    );
+    assert.deepEqual(fake.commands, []);
+    assert.equal(version(root), '0.0.1');
+  });
+
+  it("keeps a generated workflow's own secret and branch when the upgrade refreshes it", async () => {
+    const { root, fake } = await installed();
+    const path = join(root, '.github', 'workflows', 'glass.yml');
+    // A generated workflow pointed at a narrower token and another branch, by hand.
+    writeFileSync(
+      path,
+      readFileSync(path, 'utf8')
+        .replaceAll('secrets.CLOUDFLARE_API_TOKEN', 'secrets.GLASS_CLOUDFLARE_API_TOKEN')
+        .replace(/branches: \[[^\]]+\]/, 'branches: [production]')
+        .replace('dataflare-cli@', '@glassanalytics/cli@'),
+    );
+    setVersion(root, '0.0.1');
+    await quiet(() =>
+      upgrade(
+        { json: true },
+        {
+          root,
+          wrangler: () => fake.wrangler,
+          fetcher: fetcherFor(worker),
+          bundleDir: BUNDLE,
+          env: {},
+        },
+      ),
+    );
+    const workflow = readFileSync(path, 'utf8');
+    assert.doesNotMatch(workflow, /@glassanalytics/, 'the stale workflow was refreshed');
+    assert.match(workflow, /CLOUDFLARE_API_TOKEN: \$\{\{ secrets\.GLASS_CLOUDFLARE_API_TOKEN \}\}/);
+    assert.doesNotMatch(workflow, /secrets\.CLOUDFLARE_API_TOKEN/);
+    assert.match(workflow, /branches: \[production\]/);
+  });
+
+  it('dataflare ci --secret replaces the secret a generated workflow used', async () => {
+    const { root } = await installed();
+    const path = join(root, '.github', 'workflows', 'glass.yml');
+    writeFileSync(
+      path,
+      readFileSync(path, 'utf8').replaceAll('secrets.CLOUDFLARE_API_TOKEN', 'secrets.OLD_TOKEN'),
+    );
+    await quiet(async () => ci({ json: true, secret: 'NEW_TOKEN' }, { root }));
+    const workflow = readFileSync(path, 'utf8');
+    assert.match(workflow, /secrets\.NEW_TOKEN/);
+    assert.doesNotMatch(workflow, /OLD_TOKEN/);
+  });
+
   it('deploys in CI without credentials.json and leaves Worker secrets alone', async () => {
     const { root, fake } = await installed();
     rmSync(join(root, '.glass', 'credentials.json'));
