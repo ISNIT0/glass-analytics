@@ -24,10 +24,10 @@
  */
 
 import type { RrwebEvent } from '@dataflare/core/replay-summary';
-import { parseUserAgent } from '@dataflare/core/ua';
+import { isBot, parseUserAgent } from '@dataflare/core/ua';
 import type { D1Database, Env, R2Bucket } from './env.ts';
 import { HttpError } from './http.ts';
-import { cookielessIds, requestInfo } from './ingest.ts';
+import { cookielessIds, type RequestInfo, requestInfo } from './ingest.ts';
 import { getProject } from './projects.ts';
 
 const SAFE_ID = /^[A-Za-z0-9_.:-]{1,100}$/;
@@ -62,26 +62,39 @@ async function gunzip(bytes: ArrayBuffer): Promise<string> {
   return new Response(stream).text();
 }
 
+/**
+ * The session and device a chunk is filed under, or null to drop it. Bots are dropped, as
+ * they are from events, which never count them.
+ *
+ * A cookieless browser has no ids, so it gets the ones its events get. The session comes
+ * from the page load's start, so every chunk of a page stays together. A page started over
+ * a day ago has no session to go to, because the ids come from that day's salt. Recorders
+ * before 0.8.8 kept sending from tabs left open for days, and filing those chunks under a
+ * day ago gave a new session every 30 minutes with no snapshot to play. Recorders since
+ * then start a new page before this happens.
+ */
+async function replayIds(env: Env, project: string, info: RequestInfo, q: URLSearchParams) {
+  if (info.userAgent && isBot(info.userAgent)) return null;
+  if (q.get('cl') !== '1') return { session: q.get('session') ?? '', distinct: q.get('d') ?? '' };
+  const now = Date.now();
+  const pageStart = Math.min(now, Number(q.get('ps')) || now);
+  if (pageStart < now - 86_400_000) return null;
+  const ids = await cookielessIds(env, project, info, pageStart);
+  return { session: ids.sessionId(pageStart), distinct: ids.distinctId };
+}
+
 /** `POST /r` — store one chunk and update the session index. */
 export async function handleReplayChunk(request: Request, env: Env, url: URL): Promise<void> {
   const bucket = requireBucket(env);
   const q = url.searchParams;
   const project = q.get('project') ?? '';
-  let session = q.get('session') ?? '';
-  let distinct = q.get('d') ?? '';
   const seq = Number(q.get('seq'));
   if (!(await getProject(env.DB, project)))
     throw new HttpError(404, `Unknown project "${project}"`);
   const info = requestInfo(request);
-  if (q.get('cl') === '1') {
-    // Cookieless: the browser has no ids, so derive the ones its events get. The
-    // session comes from the page load's start, so every chunk of a page stays together.
-    const now = Date.now();
-    const pageStart = Math.min(now, Math.max(now - 86_400_000, Number(q.get('ps')) || now));
-    const ids = await cookielessIds(env, project, info, pageStart);
-    session = ids.sessionId(pageStart);
-    distinct = ids.distinctId;
-  }
+  const ids = await replayIds(env, project, info, q);
+  if (!ids) return;
+  const { session, distinct } = ids;
   if (!SAFE_ID.test(session) || !Number.isInteger(seq) || seq < 0)
     throw new HttpError(400, 'Invalid session or seq');
 
@@ -229,7 +242,8 @@ export async function listReplays(
   project: string,
   options: ReplayQuery = {},
 ): Promise<{ rows: ReplayRow[]; total: number }> {
-  const where = ['project = ?'];
+  // A replay with no first chunk of any page has no snapshot, so the player would show nothing.
+  const where = ['project = ?', 'pages > 0'];
   const args: unknown[] = [project];
   if (options.person) {
     where.push(
