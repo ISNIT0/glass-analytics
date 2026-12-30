@@ -3,12 +3,12 @@
   "coverage": {
     "tolerance": 0.1,
     "lines": {
-      "total": 48.38,
+      "total": 48.51,
       "cli": 67.57,
       "core": 97.12,
-      "dashboard": 0,
-      "web": 0,
-      "worker": 95.14
+      "dashboard": 0.31,
+      "web": 3.45,
+      "worker": 95.15
     }
   },
   "complexity": {
@@ -86,7 +86,7 @@
       "packages/worker/src/ingest.ts:applyIdentity": 21,
       "packages/worker/src/mcp/server.ts:callTool": 21,
       "packages/worker/src/replays.ts:deleteReplays": 17,
-      "packages/worker/src/replays.ts:handleReplayChunk": 19,
+      "packages/worker/src/replays.ts:handleReplayChunk": 16,
       "packages/worker/src/replays.ts:listReplays": 20,
       "packages/worker/src/service.ts:GlassService.describeEvent": 26,
       "packages/worker/src/service.ts:GlassService.listPersonProperties": 18,

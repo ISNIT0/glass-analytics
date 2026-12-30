@@ -85,6 +85,8 @@ Besides the page, recordings carry what developers need to debug:
 - **Network requests**: method, URL (without the query string), status and timing of `fetch` and `XMLHttpRequest` calls. Never headers or bodies. `network: false` turns it off.
 - **Client-side navigation**, so single-page apps show the right URL in the player.
 
+A tab nobody touches for 30 minutes stops uploading, even if the page keeps changing by itself (a looping video, say); that is also when a session ends. The visitor's next move, click or scroll starts the recording again as a new page with its own snapshot. A page recorded for 12 hours also starts again this way. Both limits are set in `packages/web/src/idle.ts` (`IDLE_MS` and `MAX_PAGE_MS`).
+
 Mark elements whose text should be masked with `data-glass-mask`, and elements to leave out entirely with `data-glass-block`.
 
 Each session gets a timeline: labelled clicks (with a CSS selector you can search your code for), rage clicks, dead clicks (a click on a control after which nothing changed), clicks followed by an error, errors with stack frames, failed and slow requests, and console errors. The dashboard player shows it beside the recording, and agents read it with `summarise_replay`.

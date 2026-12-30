@@ -811,7 +811,8 @@ FROM ${d.table('events')} WHERE ts_ms >= ${since} GROUP BY project`),
         ),
         replaysEnabled(this.env)
           ? this.env.DB.prepare(
-              'SELECT project, COUNT(*) AS sessions, SUM(chunks) AS chunks, SUM(bytes) AS bytes FROM replays WHERE started_at >= ? GROUP BY project',
+              // Sessions with a snapshot, as the replay list shows them; chunks and bytes count everything stored.
+              'SELECT project, SUM(CASE WHEN pages > 0 THEN 1 ELSE 0 END) AS sessions, SUM(chunks) AS chunks, SUM(bytes) AS bytes FROM replays WHERE started_at >= ? GROUP BY project',
             )
               .bind(since)
               .all<{ project: string; sessions: number; chunks: number; bytes: number }>()

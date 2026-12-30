@@ -27,6 +27,7 @@
  */
 
 import { record } from 'rrweb';
+import { idleWatch } from './idle.ts';
 import type { ConsoleLevel, ReplayController, ReplayModule, ReplayStartOptions } from './types.ts';
 
 const CHUNK_MS = 10_000;
@@ -176,9 +177,12 @@ function watchNetwork(
 function startReplay(options: ReplayStartOptions): ReplayController {
   let mode = options.mode;
   // A session spans page loads, and each load restarts `seq`; the page id keeps chunk keys unique.
-  const page = Math.random().toString(36).slice(2, 10);
-  const pageStart = Date.now();
+  // A recording that pauses while nobody is there starts again as a new page (see idle.ts).
+  const newPage = () => Math.random().toString(36).slice(2, 10);
+  let page = newPage();
+  let pageStart = Date.now();
   let seq = 0;
+  const idle = idleWatch(pageStart);
   // Events waiting to be uploaded, as JSON: each event is serialised once, and the size is exact.
   let pending: string[] = [];
   let pendingChars = 0;
@@ -325,7 +329,22 @@ function startReplay(options: ReplayStartOptions): ReplayController {
     custom('glass:url', { href });
   }
 
+  /** Upload what the old page had, then record the page as it is now under a new page id. */
+  function restart(): void {
+    void upload(false);
+    page = newPage();
+    pageStart = Date.now();
+    seq = 0;
+    record.takeFullSnapshot(true);
+  }
+
   function onEvent(event: RecordedEvent, isCheckout?: boolean): void {
+    // A buffer is never uploaded while it waits, so only a recording pauses.
+    const verdict = idle.see(event);
+    if (mode === 'record' && verdict !== 'keep') {
+      if (verdict === 'restart') restart();
+      return;
+    }
     if (mode === 'buffer') {
       if (isCheckout) {
         segments.push([]);

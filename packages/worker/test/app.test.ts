@@ -178,6 +178,22 @@ describe('ingest', () => {
     assert.equal(replays[0]!.distinct_id, event!.distinct_id);
     assert.equal(replays[0]!.chunks, 2);
   });
+
+  it('keeps no replay from a bot, or from a cookieless page started over a day ago', async () => {
+    const chunk = JSON.stringify([{ type: 3, timestamp: Date.now(), data: { source: 7 } }]);
+    const send = (ps: number, headers: Record<string, string> = {}) =>
+      t.call('POST', `/r?project=acme&session=cookieless&cl=1&ps=${ps}&seq=7&page=p1&enc=json`, {
+        key: null,
+        body: chunk,
+        headers: { 'CF-Connecting-IP': '203.0.113.9', ...headers },
+      });
+    assert.equal((await send(Date.now() - 25 * 3_600_000)).status, 204);
+    assert.equal((await send(Date.now(), { 'User-Agent': 'Googlebot/2.1' })).status, 204);
+    assert.equal(rows('SELECT * FROM replays').length, 0);
+    assert.equal(rows('SELECT * FROM replay_chunks').length, 0);
+    assert.equal((await send(Date.now() - 23 * 3_600_000)).status, 204);
+    assert.equal(rows('SELECT * FROM replays').length, 1);
+  });
 });
 
 describe('identity and persons', () => {
@@ -960,6 +976,19 @@ describe('session replay', () => {
       );
       assert.equal(page.total, 3);
       assert.equal(page.replays.length, 1);
+    });
+
+    it('lists and counts only replays with a snapshot to play', async () => {
+      // Chunks from the middle of a page whose first chunk never arrived: nothing to draw.
+      await t.call('POST', `/r?project=acme&session=blank&seq=5&page=p1&start=${T}&enc=json`, {
+        key: null,
+        body: '[{"type":3,"timestamp":1,"data":{"source":7}}]',
+      });
+      assert.equal(rows("SELECT pages FROM replays WHERE session_id = 'blank'")[0]!.pages, 0);
+      assert.deepEqual(await sessions('sort=oldest'), ['rage', 'buyer', 'quiet']);
+      assert.equal((await t.json<{ total: number }>('GET', '/api/replays')).total, 3);
+      const usage = await t.json<{ projects: { replaySessions: number }[] }>('GET', '/api/usage');
+      assert.equal(usage.projects[0]!.replaySessions, 3);
     });
 
     it('returns a structured timeline with links to each moment', async () => {
